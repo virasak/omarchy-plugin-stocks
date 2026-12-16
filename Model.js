@@ -199,7 +199,7 @@ function removeSymbolFromList(list, symbol) {
   return filtered.length > 0 ? filtered : current
 }
 
-function sparkUrl(symbols, range) {
+function sparkUrl(symbols, range, host) {
   var normalized = normalizeSymbolList(symbols)
   var clean = []
   for (var i = 0; i < normalized.length; i++) {
@@ -207,7 +207,8 @@ function sparkUrl(symbols, range) {
   }
   var r = (range === "5d" || range === "1mo") ? range : "1d"
   var interval = r === "1d" ? "5m" : (r === "5d" ? "15m" : "1d")
-  return "https://query1.finance.yahoo.com/v8/finance/spark?symbols="
+  var apiHost = (host === "query2.finance.yahoo.com") ? host : "query1.finance.yahoo.com"
+  return "https://" + apiHost + "/v8/finance/spark?symbols="
     + clean.join(",")
     + "&range=" + r
     + "&interval=" + interval

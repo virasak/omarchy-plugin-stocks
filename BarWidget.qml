@@ -21,6 +21,10 @@ BarWidget {
   property bool loading: false
   property bool refreshQueued: false
   property bool fetchFailed: false
+  property real lastFetchMs: 0
+  property bool _ignoreNextReload: false
+  property int _sparkHostIndex: 0
+  property int _retryCount: 0
 
   // Preview overrides for `omarchy agent look plugin --set ...`
   property string demoSymbol: ""
@@ -122,6 +126,10 @@ BarWidget {
     printErrors: false
     onFileChanged: reload()
     onLoaded: {
+      if (root._ignoreNextReload) {
+        root._ignoreNextReload = false
+        return
+      }
       var parsed = Model.parseStateFile(text())
       root.symbols = parsed.symbols
       root.activeSymbol = parsed.activeSymbol
@@ -141,6 +149,7 @@ BarWidget {
       range: root.range,
       barMode: root.barMode
     }, null, 2)
+    root._ignoreNextReload = true
     saveProc.payload = payload
     if (!saveProc.running) saveProc.running = true
   }
@@ -261,7 +270,14 @@ BarWidget {
       refreshQueued = true
       return
     }
-    var url = Model.sparkUrl(root.symbols, root.range)
+    _sparkHostIndex = 0
+    _startSparkFetch()
+  }
+
+  function _startSparkFetch() {
+    var host = _sparkHostIndex === 1 ? "query2.finance.yahoo.com" : "query1.finance.yahoo.com"
+    var url = Model.sparkUrl(root.symbols, root.range, host)
+    sparkProc.lastExitCode = 0
     sparkProc.command = [
       "curl", "-fsS", "--max-time", "8", "--max-filesize", "262144",
       "-A", root.userAgent, url
@@ -270,8 +286,19 @@ BarWidget {
     sparkProc.running = true
   }
 
+  Timer {
+    id: retryTimer
+    interval: 10000
+    repeat: false
+    onTriggered: {
+      root._retryCount += 1
+      root.refresh()
+    }
+  }
+
   Process {
     id: sparkProc
+    property int lastExitCode: 0
     onRunningChanged: {
       if (!running && root.refreshQueued) {
         root.refreshQueued = false
@@ -279,15 +306,30 @@ BarWidget {
       }
     }
     onExited: function(code) {
-      root.loading = false
-      if (code !== 0 && Object.keys(root.quotes).length === 0) {
-        root.fetchFailed = true
+      lastExitCode = code
+      if (code !== 0) {
+        console.warn("virasak.stocks: spark fetch failed (" + code + ") host=" + root._sparkHostIndex + " " + sparkStderr.text.trim())
+        if (root._sparkHostIndex === 0) {
+          root._sparkHostIndex = 1
+          Qt.callLater(root._startSparkFetch)
+          return
+        }
+        root.loading = false
+        if (Object.keys(root.quotes).length === 0) {
+          root.fetchFailed = true
+          if (root._retryCount < 3 && !retryTimer.running) retryTimer.start()
+        }
       }
+    }
+    stderr: StdioCollector {
+      id: sparkStderr
+      waitForEnd: true
     }
     stdout: StdioCollector {
       id: sparkStdout
       waitForEnd: true
       onStreamFinished: {
+        if (sparkProc.lastExitCode !== 0) return
         var parsed = Model.parseSparkResponse(sparkStdout.text)
         if (parsed) {
           var merged = {}
@@ -295,8 +337,19 @@ BarWidget {
           for (var k in parsed) merged[k] = parsed[k]
           root.quotes = merged
           root.fetchFailed = false
-        } else if (Object.keys(root.quotes).length === 0) {
-          root.fetchFailed = true
+          root.loading = false
+          root.lastFetchMs = Date.now()
+          root._retryCount = 0
+          retryTimer.stop()
+        } else if (root._sparkHostIndex === 0) {
+          root._sparkHostIndex = 1
+          Qt.callLater(root._startSparkFetch)
+        } else {
+          root.loading = false
+          if (Object.keys(root.quotes).length === 0) {
+            root.fetchFailed = true
+            if (root._retryCount < 3 && !retryTimer.running) retryTimer.start()
+          }
         }
       }
     }
@@ -372,7 +425,9 @@ BarWidget {
         root.cycleBarMode()
       } else {
         root.popupOpen = !root.popupOpen
-        if (root.popupOpen) root.refresh()
+        if (root.popupOpen && (Object.keys(root.quotes).length === 0 || Date.now() - root.lastFetchMs > 15000)) {
+          root.refresh()
+        }
       }
     }
     onWheelMoved: function(delta) {
@@ -680,13 +735,56 @@ BarWidget {
               onTapped: root.selectSymbol(rowItem.modelData.symbol)
             }
 
-            // Left: Symbol + Name
-            Column {
-              id: symCol
+            // Left: Toolbar pin checkbox
+            Rectangle {
+              id: pinCheck
               anchors.left: parent.left
               anchors.leftMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
-              width: Style.space(96)
+              width: Style.space(16)
+              height: Style.space(16)
+              radius: Style.cornerRadius > 0 ? Math.min(Style.cornerRadius, Style.space(4)) : 0
+              color: rowItem.modelData.pinned
+                ? Style.selectedFillFor(root.fgColor, Commons.Color.accent)
+                : (pinHover.hovered ? Style.hoverFillFor(root.fgColor, Commons.Color.accent) : "transparent")
+              border.width: 1
+              border.color: rowItem.modelData.pinned
+                ? Commons.Color.accent
+                : (pinHover.hovered ? root.fgColor : root.faintColor)
+
+              Text {
+                anchors.centerIn: parent
+                visible: rowItem.modelData.pinned
+                textFormat: Text.PlainText
+                text: "✓"
+                color: root.fgColor
+                font.family: root.fontName
+                font.pixelSize: Style.font.caption
+                font.bold: true
+              }
+
+              HoverHandler {
+                id: pinHover
+                cursorShape: Qt.PointingHandCursor
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: function(mouse) {
+                  mouse.accepted = true
+                  root.togglePin(rowItem.modelData.symbol)
+                }
+              }
+            }
+
+            // Symbol + Name
+            Column {
+              id: symCol
+              anchors.left: pinCheck.right
+              anchors.leftMargin: Style.space(8)
+              anchors.verticalCenter: parent.verticalCenter
+              width: Style.space(82)
               spacing: Style.space(1)
 
               Text {
@@ -716,7 +814,7 @@ BarWidget {
               anchors.left: symCol.right
               anchors.leftMargin: Style.space(6)
               anchors.verticalCenter: parent.verticalCenter
-              width: Style.space(56)
+              width: Style.space(52)
               height: Style.space(20)
               visible: rowItem.rowQuote !== null && rowItem.rowQuote.points.length >= 2
               points: rowItem.rowQuote ? rowItem.rowQuote.points : []
@@ -769,21 +867,6 @@ BarWidget {
                   font.pixelSize: Style.font.caption
                   font.bold: true
                 }
-              }
-
-              PanelActionButton {
-                visible: rowItem.modelData.pinned || rowHover.hovered
-                anchors.verticalCenter: parent.verticalCenter
-                iconText: rowItem.modelData.pinned ? "󰐃" : "󰤱"
-                fontSize: Style.font.caption
-                tooltipText: Model.neutralizeMarkup(
-                  strings.t(rowItem.modelData.pinned ? "action.unpin" : "action.pin").arg(rowItem.modelData.shortLabel),
-                  50
-                )
-                foreground: rowItem.modelData.pinned ? root.fgColor : root.dimColor
-                hoverColor: root.fgColor
-                fontFamily: root.fontName
-                onClicked: root.togglePin(rowItem.modelData.symbol)
               }
 
               PanelActionButton {
