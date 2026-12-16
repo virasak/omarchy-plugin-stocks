@@ -1,0 +1,465 @@
+var MAX_SYMBOLS = 15
+var MAX_POINTS = 120
+var MAX_RESPONSE_LENGTH = 262144
+
+var DEFAULT_SYMBOLS = [
+  { symbol: "NVDA", name: "NVIDIA", shortLabel: "NVDA", pinned: true },
+  { symbol: "ANT", name: "Anthropic", shortLabel: "ANT", pinned: true },
+  { symbol: "^GSPC", name: "S&P 500", shortLabel: "SPX", pinned: false },
+  { symbol: "^IXIC", name: "Nasdaq", shortLabel: "NDX", pinned: false },
+  { symbol: "AAPL", name: "Apple", shortLabel: "AAPL", pinned: false },
+  { symbol: "MSFT", name: "Microsoft", shortLabel: "MSFT", pinned: false },
+  { symbol: "GOOGL", name: "Alphabet", shortLabel: "GOOGL", pinned: false },
+  { symbol: "TSLA", name: "Tesla", shortLabel: "TSLA", pinned: false }
+]
+
+var KNOWN_META = {
+  "^GSPC": { name: "S&P 500", shortLabel: "SPX" },
+  "^IXIC": { name: "Nasdaq Composite", shortLabel: "NDX" },
+  "^DJI":  { name: "Dow Jones", shortLabel: "DJI" },
+  "^RUT":  { name: "Russell 2000", shortLabel: "RUT" },
+  "^VIX":  { name: "Cboe Volatility", shortLabel: "VIX" },
+  "NVDA":  { name: "NVIDIA Corp.", shortLabel: "NVDA" },
+  "ANT":   { name: "Anthropic, PBC", shortLabel: "ANT" },
+  "AAPL":  { name: "Apple Inc.", shortLabel: "AAPL" },
+  "MSFT":  { name: "Microsoft Corp.", shortLabel: "MSFT" },
+  "GOOGL": { name: "Alphabet Inc.", shortLabel: "GOOGL" },
+  "AMZN":  { name: "Amazon.com Inc.", shortLabel: "AMZN" },
+  "META":  { name: "Meta Platforms", shortLabel: "META" },
+  "TSLA":  { name: "Tesla Inc.", shortLabel: "TSLA" },
+  "AMD":   { name: "Advanced Micro Devices", shortLabel: "AMD" },
+  "SPY":   { name: "SPDR S&P 500 ETF", shortLabel: "SPY" },
+  "QQQ":   { name: "Invesco QQQ Trust", shortLabel: "QQQ" }
+}
+
+// Neutralize any HTML/rich-text markup characters before passing strings to
+// shared components (such as tooltips or buttons) whose internal Text may
+// default to AutoText.
+function neutralizeMarkup(value, maxLen) {
+  var limit = (typeof maxLen === "number" && maxLen > 0) ? maxLen : 120
+  var s = String(value === undefined || value === null ? "" : value)
+  s = s.replace(/[\u0000-\u001f\u007f]/g, " ")
+  s = s.replace(/</g, "‹").replace(/>/g, "›").replace(/&/g, "＋")
+  s = s.replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "")
+  if (s.length > limit) s = s.slice(0, limit)
+  return s
+}
+
+function cleanSymbol(raw) {
+  var s = String(raw || "").replace(/^\s+|\s+$/g, "").toUpperCase()
+  if (!/^\^?[A-Z0-9._=-]{1,12}$/.test(s)) return ""
+  return s
+}
+
+function shortLabelFor(symbol, customShort) {
+  var sym = cleanSymbol(symbol)
+  if (!sym) return ""
+  if (customShort) {
+    var cleanCustom = neutralizeMarkup(customShort, 10)
+    if (cleanCustom) return cleanCustom
+  }
+  if (KNOWN_META[sym] && KNOWN_META[sym].shortLabel) return KNOWN_META[sym].shortLabel
+  return sym.replace(/^\^/, "")
+}
+
+function nameFor(symbol, customName) {
+  var sym = cleanSymbol(symbol)
+  if (!sym) return ""
+  if (customName) {
+    var cleanCustom = neutralizeMarkup(customName, 40)
+    if (cleanCustom) return cleanCustom
+  }
+  if (KNOWN_META[sym] && KNOWN_META[sym].name) return KNOWN_META[sym].name
+  return sym
+}
+
+function isList(val) {
+  return !!val && typeof val === "object" && typeof val.length === "number"
+}
+
+function copyDefaultSymbols() {
+  var out = []
+  for (var i = 0; i < DEFAULT_SYMBOLS.length; i++) {
+    var d = DEFAULT_SYMBOLS[i]
+    out.push({
+      symbol: d.symbol,
+      name: d.name,
+      shortLabel: d.shortLabel,
+      pinned: d.pinned === true
+    })
+  }
+  return out
+}
+
+function normalizeSymbolList(list) {
+  if (!isList(list) || list.length === 0) return copyDefaultSymbols()
+  var out = []
+  var seen = {}
+  for (var i = 0; i < list.length && out.length < MAX_SYMBOLS; i++) {
+    var item = list[i]
+    var sym = ""
+    var name = ""
+    var shortLabel = ""
+    var pinned = false
+    if (typeof item === "string") {
+      sym = cleanSymbol(item)
+    } else if (item && typeof item === "object") {
+      sym = cleanSymbol(item.symbol)
+      name = item.name || ""
+      shortLabel = item.shortLabel || ""
+      pinned = item.pinned === true
+    }
+    if (!sym || seen[sym]) continue
+    seen[sym] = true
+    out.push({
+      symbol: sym,
+      name: nameFor(sym, name),
+      shortLabel: shortLabelFor(sym, shortLabel),
+      pinned: pinned
+    })
+  }
+  return out.length > 0 ? out : copyDefaultSymbols()
+}
+
+function parseStateFile(raw) {
+  var fallback = {
+    symbols: copyDefaultSymbols(),
+    activeSymbol: "NVDA",
+    range: "1d",
+    barMode: "full"
+  }
+  try {
+    var text = String(raw || "")
+    if (!text || text.length > MAX_RESPONSE_LENGTH) return fallback
+    var data = JSON.parse(text)
+    if (!data || typeof data !== "object") return fallback
+    var symbols = normalizeSymbolList(data.symbols)
+    var active = cleanSymbol(data.activeSymbol)
+    var hasActive = false
+    for (var i = 0; i < symbols.length; i++) {
+      if (symbols[i].symbol === active) {
+        hasActive = true
+        break
+      }
+    }
+    if (!hasActive && symbols.length > 0) active = symbols[0].symbol
+    var range = (data.range === "5d" || data.range === "1mo") ? data.range : "1d"
+    var barMode = (data.barMode === "compact" || data.barMode === "price") ? data.barMode : "full"
+    return {
+      symbols: symbols,
+      activeSymbol: active,
+      range: range,
+      barMode: barMode
+    }
+  } catch (e) {
+    return fallback
+  }
+}
+
+function addSymbolToList(list, symbol, name) {
+  var sym = cleanSymbol(symbol)
+  if (!sym) return normalizeSymbolList(list)
+  var current = normalizeSymbolList(list)
+  for (var i = 0; i < current.length; i++) {
+    if (current[i].symbol === sym) return current
+  }
+  if (current.length >= MAX_SYMBOLS) return current
+  return current.concat([{
+    symbol: sym,
+    name: nameFor(sym, name),
+    shortLabel: shortLabelFor(sym, ""),
+    pinned: false
+  }])
+}
+
+function togglePinInList(list, symbol) {
+  var sym = cleanSymbol(symbol)
+  var current = normalizeSymbolList(list)
+  var out = []
+  for (var i = 0; i < current.length; i++) {
+    var item = current[i]
+    out.push({
+      symbol: item.symbol,
+      name: item.name,
+      shortLabel: item.shortLabel,
+      pinned: item.symbol === sym ? !item.pinned : item.pinned
+    })
+  }
+  return out
+}
+
+function removeSymbolFromList(list, symbol) {
+  var sym = cleanSymbol(symbol)
+  var current = normalizeSymbolList(list)
+  if (current.length <= 1) return current
+  var filtered = []
+  for (var i = 0; i < current.length; i++) {
+    if (current[i].symbol !== sym) filtered.push(current[i])
+  }
+  return filtered.length > 0 ? filtered : current
+}
+
+function sparkUrl(symbols, range) {
+  var normalized = normalizeSymbolList(symbols)
+  var clean = []
+  for (var i = 0; i < normalized.length; i++) {
+    clean.push(encodeURIComponent(normalized[i].symbol))
+  }
+  var r = (range === "5d" || range === "1mo") ? range : "1d"
+  var interval = r === "1d" ? "5m" : (r === "5d" ? "15m" : "1d")
+  return "https://query1.finance.yahoo.com/v8/finance/spark?symbols="
+    + clean.join(",")
+    + "&range=" + r
+    + "&interval=" + interval
+}
+
+function searchUrl(query) {
+  var q = String(query || "").replace(/^\s+|\s+$/g, "").slice(0, 40)
+  if (!q) return ""
+  return "https://query2.finance.yahoo.com/v1/finance/search?q="
+    + encodeURIComponent(q)
+    + "&quotesCount=6&newsCount=0"
+}
+
+function downsamplePoints(arr, maxCount) {
+  if (!isList(arr) || arr.length === 0) return []
+  var limit = maxCount || MAX_POINTS
+  if (arr.length <= limit) return arr
+  var out = []
+  var step = (arr.length - 1) / (limit - 1)
+  for (var i = 0; i < limit; i++) {
+    var idx = Math.min(arr.length - 1, Math.round(i * step))
+    out.push(arr[idx])
+  }
+  return out
+}
+
+function parseSparkResponse(raw) {
+  try {
+    var text = String(raw || "").replace(/^\s+|\s+$/g, "")
+    if (!text || text.length > MAX_RESPONSE_LENGTH) return null
+    var data = JSON.parse(text)
+    if (!data || typeof data !== "object") return null
+
+    var out = {}
+    var keys = Object.keys(data)
+    for (var i = 0; i < keys.length && i < MAX_SYMBOLS; i++) {
+      var sym = cleanSymbol(keys[i])
+      var entry = data[keys[i]]
+      if (!sym || !entry || typeof entry !== "object") continue
+
+      var rawCloses = isList(entry.close) ? entry.close : []
+      var validCloses = []
+      var high = -Infinity
+      var low = Infinity
+      for (var j = 0; j < rawCloses.length; j++) {
+        var v = Number(rawCloses[j])
+        if (isFinite(v) && v > 0) {
+          validCloses.push(v)
+          if (v > high) high = v
+          if (v < low) low = v
+        }
+      }
+      if (validCloses.length === 0) continue
+
+      var price = validCloses[validCloses.length - 1]
+      var prev = Number(entry.chartPreviousClose)
+      if (!isFinite(prev) || prev <= 0) prev = Number(entry.previousClose)
+      if (!isFinite(prev) || prev <= 0) prev = validCloses[0]
+
+      var change = price - prev
+      var changePercent = prev > 0 ? (change / prev) * 100 : 0
+
+      out[sym] = {
+        symbol: sym,
+        price: price,
+        previousClose: prev,
+        change: change,
+        changePercent: changePercent,
+        high: isFinite(high) ? high : price,
+        low: isFinite(low) ? low : price,
+        points: downsamplePoints(validCloses, MAX_POINTS),
+        up: change >= 0
+      }
+    }
+    return Object.keys(out).length > 0 ? out : null
+  } catch (e) {
+    return null
+  }
+}
+
+function parseSearchResults(raw, existingSymbols) {
+  try {
+    var text = String(raw || "").replace(/^\s+|\s+$/g, "")
+    if (!text || text.length > MAX_RESPONSE_LENGTH) return []
+    var data = JSON.parse(text)
+    if (!data || !isList(data.quotes)) return []
+
+    var existingMap = {}
+    if (isList(existingSymbols)) {
+      for (var k = 0; k < existingSymbols.length; k++) {
+        var es = existingSymbols[k]
+        var symKey = typeof es === "string" ? es : (es && es.symbol ? es.symbol : "")
+        if (symKey) existingMap[symKey] = true
+      }
+    }
+
+    var out = []
+    for (var i = 0; i < data.quotes.length && out.length < 6; i++) {
+      var q = data.quotes[i]
+      if (!q || typeof q !== "object") continue
+      var sym = cleanSymbol(q.symbol)
+      if (!sym || existingMap[sym]) continue
+      var qType = String(q.quoteType || "").toUpperCase()
+      if (qType && qType !== "EQUITY" && qType !== "ETF" && qType !== "INDEX") continue
+      var name = neutralizeMarkup(q.shortname || q.longname || sym, 40)
+      var exch = neutralizeMarkup(q.exchDisp || q.exchange || "", 20)
+      out.push({
+        symbol: sym,
+        name: name,
+        exchange: exch,
+        quoteType: qType
+      })
+    }
+    return out
+  } catch (e) {
+    return []
+  }
+}
+
+// Compute US market session state from UTC epoch milliseconds.
+// US Eastern Time is UTC-4 during EDT (2nd Sunday in March to 1st Sunday in Nov)
+// and UTC-5 during EST.
+function isUsDst(utcDate) {
+  var year = utcDate.getUTCFullYear()
+  var month = utcDate.getUTCMonth() // 0 = Jan, 2 = Mar, 10 = Nov
+  if (month < 2 || month > 10) return false
+  if (month > 2 && month < 10) return true
+
+  // Second Sunday in March at 07:00 UTC (2:00 AM EST)
+  var mar1Day = new Date(Date.UTC(year, 2, 1)).getUTCDay()
+  var secondSundayMar = 8 + ((7 - mar1Day) % 7)
+  if (month === 2) {
+    var dstStart = Date.UTC(year, 2, secondSundayMar, 7, 0, 0)
+    return utcDate.getTime() >= dstStart
+  }
+
+  // First Sunday in November at 06:00 UTC (2:00 AM EDT)
+  var nov1Day = new Date(Date.UTC(year, 10, 1)).getUTCDay()
+  var firstSundayNov = 1 + ((7 - nov1Day) % 7)
+  var dstEnd = Date.UTC(year, 10, firstSundayNov, 6, 0, 0)
+  return utcDate.getTime() < dstEnd
+}
+
+function usMarketStatus(nowMs) {
+  var ms = (typeof nowMs === "number" && isFinite(nowMs)) ? nowMs : Date.now()
+  var utc = new Date(ms)
+  var offsetHours = isUsDst(utc) ? -4 : -5
+  var et = new Date(ms + offsetHours * 3600000)
+  var day = et.getUTCDay() // 0 = Sun, 6 = Sat
+  if (day === 0 || day === 6) return "closed"
+
+  var minutes = et.getUTCHours() * 60 + et.getUTCMinutes()
+  // Pre-market: 04:00 (240) to 09:30 (570)
+  // Regular market: 09:30 (570) to 16:00 (960)
+  // After hours: 16:00 (960) to 20:00 (1200)
+  if (minutes >= 570 && minutes < 960) return "open"
+  if (minutes >= 240 && minutes < 570) return "pre"
+  if (minutes >= 960 && minutes < 1200) return "after"
+  return "closed"
+}
+
+function formatPrice(value, fmt) {
+  var n = Number(value)
+  if (!isFinite(n)) return "—"
+  var decimals = n >= 1000 ? 2 : 2
+  if (typeof fmt === "function") return fmt(n, decimals)
+  return n.toFixed(decimals)
+}
+
+function formatSignedPercent(value, fmt) {
+  var n = Number(value)
+  if (!isFinite(n)) return "—"
+  var sign = n > 0 ? "+" : (n < 0 ? "−" : "")
+  var absVal = Math.abs(n)
+  var formatted = typeof fmt === "function" ? fmt(absVal, 2) : absVal.toFixed(2)
+  return sign + formatted + "%"
+}
+
+function formatSignedChange(value, fmt) {
+  var n = Number(value)
+  if (!isFinite(n)) return "—"
+  var sign = n > 0 ? "+" : (n < 0 ? "−" : "")
+  var absVal = Math.abs(n)
+  var formatted = typeof fmt === "function" ? fmt(absVal, 2) : absVal.toFixed(2)
+  return sign + "$" + formatted
+}
+
+function formatOneTickerForBar(symbolItem, quote, barMode, fmt) {
+  if (!symbolItem) return ""
+  var label = neutralizeMarkup(symbolItem.shortLabel || symbolItem.symbol, 10)
+  if (!quote || !isFinite(quote.price)) {
+    return "󰞱 " + label
+  }
+  var arrow = quote.up ? "󰔵" : "󰔳"
+  var pct = formatSignedPercent(quote.changePercent, fmt)
+  var price = formatPrice(quote.price, fmt)
+  if (barMode === "compact") {
+    return arrow + " " + label + " " + pct
+  }
+  if (barMode === "price") {
+    return arrow + " " + label + " $" + price
+  }
+  return arrow + " " + label + " $" + price + " (" + pct + ")"
+}
+
+function barLabelFor(symbolItem, quote, barMode, vertical, fmt) {
+  if (vertical) return "󰞱"
+  if (!symbolItem) return "󰞱"
+  return neutralizeMarkup(formatOneTickerForBar(symbolItem, quote, barMode, fmt), 80)
+}
+
+function barLabelForPinned(symbols, activeItem, quotes, barMode, vertical, fmt) {
+  if (vertical) return "󰞱"
+  var pinned = []
+  if (isList(symbols)) {
+    for (var p = 0; p < symbols.length; p++) {
+      if (symbols[p] && symbols[p].pinned) pinned.push(symbols[p])
+    }
+  }
+  if (pinned.length === 0) {
+    return barLabelFor(activeItem, activeItem && quotes ? quotes[activeItem.symbol] : null, barMode, vertical, fmt)
+  }
+  var parts = []
+  for (var i = 0; i < pinned.length && i < 4; i++) {
+    var item = pinned[i]
+    var q = quotes ? quotes[item.symbol] : null
+    parts.push(formatOneTickerForBar(item, q, barMode, fmt))
+  }
+  return neutralizeMarkup(parts.join("   "), 160)
+}
+
+if (typeof module !== "undefined") {
+  module.exports = {
+    DEFAULT_SYMBOLS: DEFAULT_SYMBOLS,
+    neutralizeMarkup: neutralizeMarkup,
+    cleanSymbol: cleanSymbol,
+    shortLabelFor: shortLabelFor,
+    nameFor: nameFor,
+    normalizeSymbolList: normalizeSymbolList,
+    parseStateFile: parseStateFile,
+    addSymbolToList: addSymbolToList,
+    togglePinInList: togglePinInList,
+    removeSymbolFromList: removeSymbolFromList,
+    sparkUrl: sparkUrl,
+    searchUrl: searchUrl,
+    parseSparkResponse: parseSparkResponse,
+    parseSearchResults: parseSearchResults,
+    usMarketStatus: usMarketStatus,
+    formatPrice: formatPrice,
+    formatSignedPercent: formatSignedPercent,
+    formatSignedChange: formatSignedChange,
+    barLabelFor: barLabelFor,
+    barLabelForPinned: barLabelForPinned
+  }
+}

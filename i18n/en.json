@@ -1,0 +1,28 @@
+{
+  "title": "US Stocks",
+  "market.open": "MARKET OPEN",
+  "market.pre": "PRE-MARKET",
+  "market.after": "AFTER HOURS",
+  "market.closed": "MARKET CLOSED",
+  "range.1d": "1D",
+  "range.5d": "5D",
+  "range.1mo": "1M",
+  "search.placeholder": "Add ticker or company (e.g. AMZN, SPY)...",
+  "search.add": "+ Add ticker",
+  "search.cancel": "Cancel",
+  "action.refresh": "Refresh quotes",
+  "action.pin": "Pin %1 to top bar",
+  "action.unpin": "Unpin %1 from top bar",
+  "action.remove": "Remove %1",
+  "action.barFormat": "Toggle bar display mode",
+  "stats.high": "HIGH",
+  "stats.low": "LOW",
+  "stats.prev": "PREV",
+  "empty.loading": "Loading quotes...",
+  "empty.offline": "Unable to reach market feed",
+  "tooltip.hint": "%1 · Click for watchlist · Scroll to switch · Right-click to refresh",
+  "watchlist.count": {
+    "one": "%1 symbol",
+    "other": "%1 symbols"
+  }
+}
