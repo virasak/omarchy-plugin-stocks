@@ -1,31 +1,228 @@
-var assert = require("assert")
-var Model = require("./Model.js")
+"use strict"
 
-// 1. Markup neutralization regression tests
-var dirty = '<img src="https://evil.invalid/x">&<b>AAPL</b>\n\x00'
-var clean = Model.neutralizeMarkup(dirty, 60)
+const assert = require("assert")
+const fs = require("fs")
+const path = require("path")
+const Model = require("./Model.js")
+
+// Constants sanity
+assert.strictEqual(Model.MAX_SYMBOLS, 15)
+assert.strictEqual(Model.MAX_POINTS, 120)
+assert.strictEqual(Model.MAX_RESPONSE_LENGTH, 262144)
+assert.strictEqual(Model.MAX_RAW_CLOSES, 2000)
+assert.strictEqual(Model.MAX_SEARCH_CANDIDATES, 50)
+assert.strictEqual(Model.MAX_SEARCH_RESULTS, 6)
+assert.strictEqual(Model.MAX_PINNED_IN_BAR, 4)
+assert.strictEqual(Model.MIN_REFRESH_SECONDS, 30)
+assert.strictEqual(Model.MAX_REFRESH_SECONDS, 3600)
+assert.strictEqual(Model.DEFAULT_REFRESH_SECONDS, 60)
+assert.strictEqual(Model.CLOSED_REFRESH_SECONDS, 300)
+assert.deepStrictEqual(Model.VALID_RANGES, ["1d", "5d", "1mo"])
+assert.deepStrictEqual(Model.VALID_BAR_MODES, ["full", "compact", "price"])
+assert.deepStrictEqual(Model.SPARK_HOSTS, ["query1.finance.yahoo.com", "query2.finance.yahoo.com"])
+assert(Array.isArray(Model.DEFAULT_SYMBOLS) && Model.DEFAULT_SYMBOLS.length > 0)
+assert(Model.KNOWN_META && typeof Model.KNOWN_META === "object")
+
+// Markup neutralization across text helpers
+const dirty = '<img src="https://evil.invalid/x">&<b>AAPL</b>\n\x00'
+const clean = Model.neutralizeMarkup(dirty, 60)
 assert.strictEqual(clean.indexOf("<"), -1, "must strip/replace <")
 assert.strictEqual(clean.indexOf(">"), -1, "must strip/replace >")
 assert.strictEqual(clean.indexOf("&"), -1, "must strip/replace &")
 assert.strictEqual(clean.indexOf("\x00"), -1, "must strip control chars")
+assert.strictEqual(Model.neutralizeMarkup("a".repeat(200), 10).length, 10)
+assert.strictEqual(Model.neutralizeMarkup(null, 20), "")
+assert.strictEqual(Model.neutralizeMarkup(undefined, 20), "")
 
-// 2. Symbol validation
+assert.strictEqual(Model.nameFor("AAPL", "<script>alert(1)</script>").indexOf("<"), -1)
+assert.strictEqual(Model.shortLabelFor("AAPL", "<b>A</b>&").indexOf("<"), -1)
+assert.strictEqual(Model.shortLabelFor("AAPL", "<b>A</b>&").indexOf("&"), -1)
+
+const tip = Model.tooltipTextFor(
+  { symbol: "AAPL", name: '<img src="x">&Apple' },
+  "US Stocks",
+  "%1 · hint"
+)
+assert.strictEqual(tip.indexOf("<"), -1)
+assert.strictEqual(tip.indexOf(">"), -1)
+assert.strictEqual(tip.indexOf("&"), -1)
+assert(tip.indexOf("· hint") !== -1)
+
+const fallbackTip = Model.tooltipTextFor(null, "US Stocks", "%1 · hint")
+assert.strictEqual(fallbackTip, "US Stocks · hint")
+
+// Symbol validation
 assert.strictEqual(Model.cleanSymbol("aapl"), "AAPL")
-assert.strictEqual(Model.cleanSymbol("^gspc"), "^GSPC")
+assert.strictEqual(Model.cleanSymbol("  ^gspc "), "^GSPC")
 assert.strictEqual(Model.cleanSymbol("BRK-B"), "BRK-B")
+assert.strictEqual(Model.cleanSymbol("BTC=F"), "BTC=F")
 assert.strictEqual(Model.cleanSymbol("AAPL; rm -rf /"), "")
 assert.strictEqual(Model.cleanSymbol("<script>"), "")
+assert.strictEqual(Model.cleanSymbol("TOOLONGSYMBOLNAME"), "")
+assert.strictEqual(Model.cleanSymbol(""), "")
+assert.strictEqual(Model.shortLabelFor("^GSPC", ""), "SPX")
+assert.strictEqual(Model.shortLabelFor("^NEWIDX", ""), "NEWIDX")
+assert.strictEqual(Model.nameFor("^GSPC", ""), "S&P 500")
+assert.strictEqual(Model.nameFor("ZZZ", ""), "ZZZ")
+assert.strictEqual(Model.nameFor("invalid!", "Bad"), "")
+assert.strictEqual(Model.shortLabelFor("invalid!", "Bad"), "")
 
-// 3. Spark response parsing
-var sampleSpark = JSON.stringify({
+// Range, barMode, and refreshSeconds helpers
+assert.strictEqual(Model.isValidRange("1d"), true)
+assert.strictEqual(Model.isValidRange("5d"), true)
+assert.strictEqual(Model.isValidRange("1mo"), true)
+assert.strictEqual(Model.isValidRange("1y"), false)
+
+assert.strictEqual(Model.isValidBarMode("full"), true)
+assert.strictEqual(Model.isValidBarMode("compact"), true)
+assert.strictEqual(Model.isValidBarMode("price"), true)
+assert.strictEqual(Model.isValidBarMode("mini"), false)
+
+assert.strictEqual(Model.nextBarMode("full"), "compact")
+assert.strictEqual(Model.nextBarMode("compact"), "price")
+assert.strictEqual(Model.nextBarMode("price"), "full")
+assert.strictEqual(Model.nextBarMode("unknown"), "full")
+
+assert.strictEqual(Model.clampRefreshSeconds(10), 30)
+assert.strictEqual(Model.clampRefreshSeconds(60), 60)
+assert.strictEqual(Model.clampRefreshSeconds(9999), 3600)
+assert.strictEqual(Model.clampRefreshSeconds("bad"), 60)
+assert.strictEqual(Model.clampRefreshSeconds(0), 60)
+assert.strictEqual(Model.clampRefreshSeconds(-5), 60)
+assert.strictEqual(Model.clampRefreshSeconds(45.9), 45)
+
+// State file parsing & serialization round-trip
+const defaultState = Model.parseStateFile("")
+assert.strictEqual(defaultState.activeSymbol, Model.DEFAULT_SYMBOLS[0].symbol)
+assert.strictEqual(defaultState.range, "1d")
+assert.strictEqual(defaultState.barMode, "full")
+assert.strictEqual(defaultState.symbols.length, Model.DEFAULT_SYMBOLS.length)
+
+assert.strictEqual(Model.parseStateFile("not json").range, "1d")
+assert.strictEqual(Model.parseStateFile(" ".repeat(Model.MAX_RESPONSE_LENGTH + 1)).barMode, "full")
+
+const customRaw = JSON.stringify({
+  symbols: [
+    "msft",
+    { symbol: "NVDA", name: "<b>NVIDIA</b>", shortLabel: "NV", pinned: true },
+    { symbol: "NVDA", name: "Duplicate" },
+    { symbol: "bad;sym" }
+  ],
+  activeSymbol: "NOPE",
+  range: "invalid",
+  barMode: "invalid"
+})
+const customState = Model.parseStateFile(customRaw)
+assert.deepStrictEqual(customState.symbols.map(function(s) { return s.symbol }), ["MSFT", "NVDA"])
+assert.strictEqual(customState.symbols[1].name.indexOf("<"), -1)
+assert.strictEqual(customState.symbols[1].pinned, true)
+assert.strictEqual(customState.activeSymbol, "MSFT")
+assert.strictEqual(customState.range, "1d")
+assert.strictEqual(customState.barMode, "full")
+
+const roundTripJson = Model.serializeState({
+  symbols: [{ symbol: "AAPL", name: "Apple", shortLabel: "AAPL", pinned: true }],
+  activeSymbol: "AAPL",
+  range: "5d",
+  barMode: "compact"
+})
+const roundTripParsed = Model.parseStateFile(roundTripJson)
+assert.strictEqual(roundTripParsed.activeSymbol, "AAPL")
+assert.strictEqual(roundTripParsed.range, "5d")
+assert.strictEqual(roundTripParsed.barMode, "compact")
+assert.strictEqual(roundTripParsed.symbols[0].pinned, true)
+
+// MAX_SYMBOLS cap
+const many = []
+for (let i = 0; i < 25; i++) many.push("T" + i)
+assert.strictEqual(Model.normalizeSymbolList(many).length, Model.MAX_SYMBOLS)
+
+// Watchlist mutations
+const baseList = [
+  { symbol: "NVDA", name: "NVIDIA", shortLabel: "NVDA", pinned: true },
+  { symbol: "AAPL", name: "Apple", shortLabel: "AAPL", pinned: false },
+  { symbol: "MSFT", name: "Microsoft", shortLabel: "MSFT", pinned: false }
+]
+const added = Model.addSymbolToList(baseList, "amd", "<b>AMD</b>")
+assert.strictEqual(added.length, 4)
+assert.strictEqual(added[3].symbol, "AMD")
+assert.strictEqual(added[3].name.indexOf("<"), -1)
+assert.strictEqual(Model.addSymbolToList(baseList, "AAPL", "Apple").length, 3)
+assert.strictEqual(Model.addSymbolToList(baseList, "bad;!", "X").length, 3)
+
+const fullList = Model.normalizeSymbolList(many)
+assert.strictEqual(Model.addSymbolToList(fullList, "EXTRA", "Extra").length, Model.MAX_SYMBOLS)
+
+const toggled = Model.togglePinInList(baseList, "AAPL")
+assert.strictEqual(toggled[1].pinned, true)
+assert.strictEqual(Model.togglePinInList(toggled, "AAPL")[1].pinned, false)
+
+const movedDown = Model.moveSymbolInList(baseList, 0, 2)
+assert.deepStrictEqual(movedDown.map(function(x) { return x.symbol }), ["AAPL", "MSFT", "NVDA"])
+const movedUp = Model.moveSymbolInList(movedDown, 2, 0)
+assert.deepStrictEqual(movedUp.map(function(x) { return x.symbol }), ["NVDA", "AAPL", "MSFT"])
+assert.deepStrictEqual(Model.moveSymbolInList(baseList, 1, 1).map(function(x) { return x.symbol }), ["NVDA", "AAPL", "MSFT"])
+assert.deepStrictEqual(Model.moveSymbolInList(baseList, 0, 99).map(function(x) { return x.symbol }), ["AAPL", "MSFT", "NVDA"])
+assert.deepStrictEqual(Model.moveSymbolInList(baseList, -1, 1).map(function(x) { return x.symbol }), ["NVDA", "AAPL", "MSFT"])
+
+assert.strictEqual(Model.dragRowShift(0, -1, 2, 40), 0)
+assert.strictEqual(Model.dragRowShift(0, 0, 2, 40), 0)
+assert.strictEqual(Model.dragRowShift(1, 0, 2, 40), -40)
+assert.strictEqual(Model.dragRowShift(2, 0, 2, 40), -40)
+assert.strictEqual(Model.dragRowShift(0, 2, 0, 40), 40)
+assert.strictEqual(Model.dragRowShift(1, 2, 0, 40), 40)
+assert.strictEqual(Model.dragRowShift(3, 0, 2, 40), 0)
+
+const removed = Model.removeSymbolFromList(baseList, "AAPL")
+assert.deepStrictEqual(removed.map(function(x) { return x.symbol }), ["NVDA", "MSFT"])
+assert.strictEqual(Model.removeSymbolFromList([baseList[0]], "NVDA").length, 1)
+
+assert.strictEqual(Model.resolveActiveSymbol(baseList, "AAPL"), "AAPL")
+assert.strictEqual(Model.resolveActiveSymbol(baseList, "MISSING"), "NVDA")
+assert.strictEqual(Model.cycleActiveSymbol(baseList, "NVDA", 1), "AAPL")
+assert.strictEqual(Model.cycleActiveSymbol(baseList, "NVDA", -1), "MSFT")
+assert.strictEqual(Model.cycleActiveSymbol(baseList, "MSFT", 1), "NVDA")
+assert.strictEqual(Model.cycleActiveSymbol([baseList[0]], "NVDA", 1), "NVDA")
+assert.strictEqual(Model.cycleActiveSymbol(baseList, "AAPL", 0), "AAPL")
+
+// filterFinitePoints
+assert.deepStrictEqual(Model.filterFinitePoints([1, NaN, null, Infinity, -Infinity, 2.5, "3"]), [1, 0, 2.5, 3])
+assert.deepStrictEqual(Model.filterFinitePoints(null), [])
+
+// URL builders
+assert.strictEqual(
+  Model.sparkUrl([{ symbol: "^GSPC" }, { symbol: "AAPL" }], "1d", "evil.invalid"),
+  "https://query1.finance.yahoo.com/v8/finance/spark?symbols=%5EGSPC,AAPL&range=1d&interval=5m"
+)
+assert.strictEqual(
+  Model.sparkUrl([{ symbol: "NVDA" }], "5d", "query2.finance.yahoo.com"),
+  "https://query2.finance.yahoo.com/v8/finance/spark?symbols=NVDA&range=5d&interval=15m"
+)
+assert.strictEqual(
+  Model.sparkUrl([{ symbol: "NVDA" }], "1mo", "query1.finance.yahoo.com"),
+  "https://query1.finance.yahoo.com/v8/finance/spark?symbols=NVDA&range=1mo&interval=1d"
+)
+assert.strictEqual(Model.chartUrl("nvda"), "https://finance.yahoo.com/chart/NVDA")
+assert.strictEqual(Model.chartUrl("^gspc"), "https://finance.yahoo.com/chart/%5EGSPC")
+assert.strictEqual(Model.chartUrl("BRK-B"), "https://finance.yahoo.com/chart/BRK-B")
+assert.strictEqual(Model.chartUrl("AAPL; rm -rf /"), "")
+assert.strictEqual(Model.chartUrl("<script>"), "")
+assert.strictEqual(Model.searchUrl("   "), "")
+assert.strictEqual(
+  Model.searchUrl("nvda"),
+  "https://query2.finance.yahoo.com/v1/finance/search?q=nvda&quotesCount=6&newsCount=0"
+)
+
+// Spark response parsing
+const sampleSpark = JSON.stringify({
   AAPL: {
     symbol: "AAPL",
     previousClose: 200.0,
     chartPreviousClose: 200.0,
-    close: [201.0, null, 203.5, 205.0]
+    close: [201.0, null, -5, "bad", 203.5, 205.0]
   }
 })
-var parsed = Model.parseSparkResponse(sampleSpark)
+const parsed = Model.parseSparkResponse(sampleSpark)
 assert(parsed && parsed.AAPL, "should parse AAPL")
 assert.strictEqual(parsed.AAPL.price, 205.0)
 assert.strictEqual(parsed.AAPL.change, 5.0)
@@ -33,39 +230,156 @@ assert.strictEqual(parsed.AAPL.changePercent, 2.5)
 assert.strictEqual(parsed.AAPL.up, true)
 assert.strictEqual(parsed.AAPL.high, 205.0)
 assert.strictEqual(parsed.AAPL.low, 201.0)
+assert.deepStrictEqual(parsed.AAPL.points, [201.0, 203.5, 205.0])
 
-// 4. Chart URL validation
-assert.strictEqual(Model.chartUrl("nvda"), "https://finance.yahoo.com/chart/NVDA")
-assert.strictEqual(Model.chartUrl("^gspc"), "https://finance.yahoo.com/chart/%5EGSPC")
-assert.strictEqual(Model.chartUrl("BRK-B"), "https://finance.yahoo.com/chart/BRK-B")
-assert.strictEqual(Model.chartUrl("AAPL; rm -rf /"), "")
-assert.strictEqual(Model.chartUrl("<script>"), "")
+// Fallback previousClose chain
+const prevFallback = Model.parseSparkResponse(JSON.stringify({
+  MSFT: { previousClose: 100, close: [102, 105] },
+  NVDA: { close: [50, 55] }
+}))
+assert.strictEqual(prevFallback.MSFT.previousClose, 100)
+assert.strictEqual(prevFallback.NVDA.previousClose, 50)
 
-// 5. Row reordering
-var baseList = [
-  { symbol: "NVDA", name: "NVIDIA", shortLabel: "NVDA", pinned: true },
-  { symbol: "AAPL", name: "Apple", shortLabel: "AAPL", pinned: false },
-  { symbol: "MSFT", name: "Microsoft", shortLabel: "MSFT", pinned: false }
+// Downsampling > MAX_POINTS and MAX_RAW_CLOSES cap
+const longCloses = []
+for (let i = 1; i <= 2500; i++) longCloses.push(i)
+const downsampled = Model.parseSparkResponse(JSON.stringify({ SPY: { close: longCloses } }))
+assert.strictEqual(downsampled.SPY.points.length, Model.MAX_POINTS)
+assert.strictEqual(downsampled.SPY.price, Model.MAX_RAW_CLOSES)
+
+// Oversized / empty / malformed spark responses
+assert.strictEqual(Model.parseSparkResponse(""), null)
+assert.strictEqual(Model.parseSparkResponse("{"), null)
+assert.strictEqual(Model.parseSparkResponse("{}"), null)
+assert.strictEqual(Model.parseSparkResponse(" ".repeat(Model.MAX_RESPONSE_LENGTH + 1)), null)
+
+// Search response parsing
+const rawSearchQuotes = [
+  { symbol: "NVDA", shortname: "NVIDIA", quoteType: "EQUITY", exchDisp: "NASDAQ" },
+  { symbol: "AAPL", shortname: "<b>Apple</b>&Co", quoteType: "EQUITY", exchDisp: "<i>NSQ</i>" },
+  { symbol: "BTC-USD", shortname: "Bitcoin", quoteType: "CRYPTOCURRENCY", exchDisp: "CCC" }
 ]
-var movedDown = Model.moveSymbolInList(baseList, 0, 2)
-assert.deepStrictEqual(movedDown.map(function(x) { return x.symbol }), ["AAPL", "MSFT", "NVDA"])
-var movedUp = Model.moveSymbolInList(movedDown, 2, 0)
-assert.deepStrictEqual(movedUp.map(function(x) { return x.symbol }), ["NVDA", "AAPL", "MSFT"])
-var movedSame = Model.moveSymbolInList(baseList, 1, 1)
-assert.deepStrictEqual(movedSame.map(function(x) { return x.symbol }), ["NVDA", "AAPL", "MSFT"])
-var movedClamped = Model.moveSymbolInList(baseList, 0, 99)
-assert.deepStrictEqual(movedClamped.map(function(x) { return x.symbol }), ["AAPL", "MSFT", "NVDA"])
-var movedInvalid = Model.moveSymbolInList(baseList, -1, 1)
-assert.deepStrictEqual(movedInvalid.map(function(x) { return x.symbol }), ["NVDA", "AAPL", "MSFT"])
+for (let i = 0; i < 60; i++) {
+  rawSearchQuotes.push({ symbol: "Q" + i, shortname: "Co " + i, quoteType: "EQUITY", exchDisp: "NYSE" })
+}
+const searchRes = Model.parseSearchResults(JSON.stringify({ quotes: rawSearchQuotes }), [{ symbol: "NVDA" }])
+assert.strictEqual(searchRes.length, Model.MAX_SEARCH_RESULTS)
+assert.strictEqual(searchRes[0].symbol, "AAPL")
+assert.strictEqual(searchRes[0].name.indexOf("<"), -1)
+assert.strictEqual(searchRes[0].name.indexOf("&"), -1)
+assert.strictEqual(searchRes[0].exchange.indexOf("<"), -1)
+assert.deepStrictEqual(Model.parseSearchResults("bad", []), [])
+assert.deepStrictEqual(Model.parseSearchResults(" ".repeat(Model.MAX_RESPONSE_LENGTH + 1), []), [])
 
-// 6. Bar label neutralization
-var label = Model.barLabelFor(
-  { symbol: "AAPL", shortLabel: "<b>AAPL</b>" },
-  parsed.AAPL,
-  "full",
-  false
-)
+// US market status & DST
+assert.strictEqual(Model.isUsDst(new Date("2026-01-15T12:00:00Z")), false)
+assert.strictEqual(Model.isUsDst(new Date("2026-07-15T12:00:00Z")), true)
+assert.strictEqual(Model.isUsDst(new Date("2026-03-08T06:59:59Z")), false)
+assert.strictEqual(Model.isUsDst(new Date("2026-03-08T07:00:00Z")), true)
+assert.strictEqual(Model.isUsDst(new Date("2026-11-01T05:59:59Z")), true)
+assert.strictEqual(Model.isUsDst(new Date("2026-11-01T06:00:00Z")), false)
+
+// Wednesday 2026-07-15 (EDT, UTC-4)
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 7, 30)), "closed") // 03:30 ET
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 8, 0)), "pre")     // 04:00 ET
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 13, 30)), "open")   // 09:30 ET
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 20, 0)), "after")   // 16:00 ET
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 16, 0, 0)), "closed")   // 20:00 ET
+// Saturday
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 18, 15, 0)), "closed")
+
+// Formatting
+assert.strictEqual(Model.formatPrice(1234.5), "1234.50")
+assert.strictEqual(Model.formatPrice(NaN), "—")
+assert.strictEqual(Model.formatPrice(10.5, function(n, d) { return n.toFixed(d).replace(".", ",") }), "10,50")
+assert.strictEqual(Model.formatSignedPercent(2.5), "+2.50%")
+assert.strictEqual(Model.formatSignedPercent(-1.25), "−1.25%")
+assert.strictEqual(Model.formatSignedPercent(0), "0.00%")
+assert.strictEqual(Model.formatSignedPercent(Infinity), "—")
+assert.strictEqual(Model.formatSignedChange(5), "+$5.00")
+assert.strictEqual(Model.formatSignedChange(-3.2), "−$3.20")
+assert.strictEqual(Model.formatSignedChange(NaN), "—")
+
+// Bar label formatting & neutralization
+const label = Model.barLabelFor({ symbol: "AAPL", shortLabel: "<b>AAPL</b>" }, parsed.AAPL, "full", false)
 assert.strictEqual(label.indexOf("<"), -1)
 assert.strictEqual(label.indexOf(">"), -1)
+assert(label.indexOf("$205.00") !== -1)
+assert.strictEqual(Model.barLabelFor({ symbol: "AAPL", shortLabel: "AAPL" }, parsed.AAPL, "full", true), "󰞱")
+assert(Model.barLabelFor({ symbol: "AAPL", shortLabel: "AAPL" }, parsed.AAPL, "compact", false).indexOf("$") === -1)
+assert(Model.barLabelFor({ symbol: "AAPL", shortLabel: "AAPL" }, parsed.AAPL, "price", false).indexOf("%") === -1)
 
-console.log("All Model.js regression tests passed.")
+const sixPinned = [
+  { symbol: "S1", shortLabel: "S1", pinned: true },
+  { symbol: "S2", shortLabel: "S2", pinned: true },
+  { symbol: "S3", shortLabel: "S3", pinned: true },
+  { symbol: "S4", shortLabel: "S4", pinned: true },
+  { symbol: "S5", shortLabel: "S5", pinned: true }
+]
+const pinnedBar = Model.barLabelForPinned(sixPinned, sixPinned[0], {}, "full", false)
+assert(pinnedBar.indexOf("S4") !== -1)
+assert.strictEqual(pinnedBar.indexOf("S5"), -1, "must cap pinned bar symbols at MAX_PINNED_IN_BAR")
+assert(Model.barLabelForPinned([{ symbol: "S1", shortLabel: "S1", pinned: false }], { symbol: "S1", shortLabel: "S1" }, {}, "full", false).indexOf("S1") !== -1)
+
+// Static plugin standards & safety checks
+const rootDir = __dirname
+const qmlFiles = fs.readdirSync(rootDir).filter(function(f) { return f.endsWith(".qml") })
+assert(qmlFiles.length >= 6, "expected refactored QML files")
+
+const allUsedI18nKeys = new Set()
+
+for (let i = 0; i < qmlFiles.length; i++) {
+  const file = qmlFiles[i]
+  const src = fs.readFileSync(path.join(rootDir, file), "utf8")
+
+  if (file !== "PlainText.qml") {
+    assert(!/\bText\s*\{/.test(src), file + " must use PlainText instead of raw Text")
+  }
+  assert(!/\bduration\s*:\s*\d+/.test(src), file + " must wrap animation durations with Style.duration()")
+  assert(!/http:\/\//.test(src), file + " must not contain insecure http:// URLs")
+  assert(!/Qt\.darker\(/.test(src), file + " must use luminance-safe Util.alpha() instead of Qt.darker()")
+
+  const lines = src.split("\n")
+  for (let l = 0; l < lines.length; l++) {
+    const line = lines[l]
+    if (line.indexOf("tooltipText:") !== -1 && line.indexOf(".arg(") !== -1) {
+      assert(line.indexOf("Model.neutralizeMarkup(") !== -1, file + ":" + (l + 1) + " dynamic tooltipText must use Model.neutralizeMarkup()")
+    }
+  }
+
+  const keyRegex = /\b(?:strings|translations)\.tn?\(\s*([^,\)]+)/g
+  let match
+  while ((match = keyRegex.exec(src)) !== null) {
+    const argExpr = match[1]
+    const literals = argExpr.match(/"([^"]+)"/g) || []
+    for (let k = 0; k < literals.length; k++) {
+      allUsedI18nKeys.add(literals[k].slice(1, -1))
+    }
+  }
+}
+
+assert(!/http:\/\//.test(fs.readFileSync(path.join(rootDir, "Model.js"), "utf8")), "Model.js must not contain insecure http:// URLs")
+
+const enCatalog = JSON.parse(fs.readFileSync(path.join(rootDir, "i18n", "en.json"), "utf8"))
+const catalogKeys = new Set(Object.keys(enCatalog))
+
+for (const used of allUsedI18nKeys) {
+  assert(catalogKeys.has(used), "missing i18n/en.json key: " + used)
+}
+for (const defined of catalogKeys) {
+  assert(allUsedI18nKeys.has(defined), "unused i18n/en.json key: " + defined)
+}
+
+const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, "manifest.json"), "utf8"))
+assert.strictEqual(manifest.schemaVersion, 1)
+assert.strictEqual(typeof manifest.license, "string")
+assert(manifest.license.length > 0)
+assert(manifest.barWidget && typeof manifest.barWidget.defaults === "object")
+assert(Array.isArray(manifest.barWidget.schema) && manifest.barWidget.schema.length > 0)
+for (const epKey in manifest.entryPoints) {
+  const ep = manifest.entryPoints[epKey]
+  assert(!path.isAbsolute(ep) && ep.indexOf("..") === -1)
+  assert(fs.existsSync(path.join(rootDir, ep)), "missing entryPoint file: " + ep)
+}
+
+console.log("All Model.js, i18n, manifest, and QML safety checks passed.")
