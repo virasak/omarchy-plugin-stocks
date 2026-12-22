@@ -38,6 +38,28 @@ omarchy-shell shell rescanPlugins
 omarchy bar put virasak.stocks --after omarchy.clock
 ```
 
+## Removal
+
+```bash
+omarchy plugin remove virasak.stocks
+```
+
+To also remove saved watchlist settings:
+
+```bash
+rm -f ~/.local/state/omarchy/settings/stocks.json
+```
+
+## External Dependencies & Network Access
+
+- `curl` (used to fetch quotes and ticker search results with timeouts and response-size limits)
+- A Nerd Font (e.g. `JetBrainsMono Nerd Font`) for bar and action icons
+- **Network endpoints**:
+  - `https://query1.finance.yahoo.com/v8/finance/spark` (fallback: `query2.finance.yahoo.com`) — refreshed every 60 seconds during US pre-market, regular, and after-hours sessions, and every 5 minutes when closed
+  - `https://query2.finance.yahoo.com/v1/finance/search` — queried only when typing in the add-ticker search box
+  - Clicking a row's chart button opens `https://finance.yahoo.com/chart/<ticker>` in your default browser
+- Local state is stored in `~/.local/state/omarchy/settings/stocks.json` and does not overwrite Omarchy configuration files.
+
 ## Testing & Validation
 
 ```bash
@@ -45,3 +67,7 @@ node test.js
 omarchy plugin validate .
 omarchy agent look plugin .
 ```
+
+## License
+
+Licensed under the [MIT License](LICENSE).
