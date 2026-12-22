@@ -4,6 +4,7 @@
   "name": "US Stocks",
   "version": "1.0.0",
   "author": "virasak",
+  "license": "MIT",
   "description": "US stock and index watcher with intraday sparklines and watchlist popup",
   "kinds": [
     "bar-widget"
@@ -15,7 +16,31 @@
     "displayName": "US Stocks",
     "description": "Watch US stocks and indices in the top bar",
     "category": "Info",
+    "aliases": [
+      "stocks",
+      "tickers",
+      "market",
+      "finance"
+    ],
     "allowMultiple": false,
-    "defaultSection": "center"
+    "defaultSection": "center",
+    "defaults": {
+      "autoRefresh": true,
+      "refreshSeconds": 60
+    },
+    "schema": [
+      {
+        "key": "autoRefresh",
+        "type": "boolean",
+        "label": "Refresh quotes automatically in the background",
+        "defaultValue": true
+      },
+      {
+        "key": "refreshSeconds",
+        "type": "number",
+        "label": "Refresh interval in seconds during active US market hours (30-3600)",
+        "defaultValue": 60
+      }
+    ]
   }
 }

@@ -1,8 +1,21 @@
-var MAX_SYMBOLS = 15
-var MAX_POINTS = 120
-var MAX_RESPONSE_LENGTH = 262144
+"use strict"
 
-var DEFAULT_SYMBOLS = [
+const MAX_SYMBOLS = 15
+const MAX_POINTS = 120
+const MAX_RESPONSE_LENGTH = 262144
+const MAX_RAW_CLOSES = 2000
+const MAX_SEARCH_CANDIDATES = 50
+const MAX_SEARCH_RESULTS = 6
+const MAX_PINNED_IN_BAR = 4
+const MIN_REFRESH_SECONDS = 30
+const MAX_REFRESH_SECONDS = 3600
+const DEFAULT_REFRESH_SECONDS = 60
+const CLOSED_REFRESH_SECONDS = 300
+const VALID_RANGES = ["1d", "5d", "1mo"]
+const VALID_BAR_MODES = ["full", "compact", "price"]
+const SPARK_HOSTS = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
+
+const DEFAULT_SYMBOLS = [
   { symbol: "NVDA", name: "NVIDIA", shortLabel: "NVDA", pinned: true },
   { symbol: "ANT", name: "Anthropic", shortLabel: "ANT", pinned: true },
   { symbol: "^GSPC", name: "S&P 500", shortLabel: "SPX", pinned: false },
@@ -13,7 +26,7 @@ var DEFAULT_SYMBOLS = [
   { symbol: "TSLA", name: "Tesla", shortLabel: "TSLA", pinned: false }
 ]
 
-var KNOWN_META = {
+const KNOWN_META = {
   "^GSPC": { name: "S&P 500", shortLabel: "SPX" },
   "^IXIC": { name: "Nasdaq Composite", shortLabel: "NDX" },
   "^DJI":  { name: "Dow Jones", shortLabel: "DJI" },
@@ -32,12 +45,11 @@ var KNOWN_META = {
   "QQQ":   { name: "Invesco QQQ Trust", shortLabel: "QQQ" }
 }
 
-// Neutralize any HTML/rich-text markup characters before passing strings to
-// shared components (such as tooltips or buttons) whose internal Text may
-// default to AutoText.
+// Neutralize HTML/rich-text markup characters before passing strings to shared
+// components (such as tooltips or buttons) whose internal Text may use AutoText.
 function neutralizeMarkup(value, maxLen) {
-  var limit = (typeof maxLen === "number" && maxLen > 0) ? maxLen : 120
-  var s = String(value === undefined || value === null ? "" : value)
+  const limit = (typeof maxLen === "number" && maxLen > 0) ? maxLen : 120
+  let s = String(value === undefined || value === null ? "" : value)
   s = s.replace(/[\u0000-\u001f\u007f]/g, " ")
   s = s.replace(/</g, "‹").replace(/>/g, "›").replace(/&/g, "＋")
   s = s.replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "")
@@ -46,16 +58,16 @@ function neutralizeMarkup(value, maxLen) {
 }
 
 function cleanSymbol(raw) {
-  var s = String(raw || "").replace(/^\s+|\s+$/g, "").toUpperCase()
+  const s = String(raw || "").replace(/^\s+|\s+$/g, "").toUpperCase()
   if (!/^\^?[A-Z0-9._=-]{1,12}$/.test(s)) return ""
   return s
 }
 
 function shortLabelFor(symbol, customShort) {
-  var sym = cleanSymbol(symbol)
+  const sym = cleanSymbol(symbol)
   if (!sym) return ""
   if (customShort) {
-    var cleanCustom = neutralizeMarkup(customShort, 10)
+    const cleanCustom = neutralizeMarkup(customShort, 10)
     if (cleanCustom) return cleanCustom
   }
   if (KNOWN_META[sym] && KNOWN_META[sym].shortLabel) return KNOWN_META[sym].shortLabel
@@ -63,10 +75,10 @@ function shortLabelFor(symbol, customShort) {
 }
 
 function nameFor(symbol, customName) {
-  var sym = cleanSymbol(symbol)
+  const sym = cleanSymbol(symbol)
   if (!sym) return ""
   if (customName) {
-    var cleanCustom = neutralizeMarkup(customName, 40)
+    const cleanCustom = neutralizeMarkup(customName, 40)
     if (cleanCustom) return cleanCustom
   }
   if (KNOWN_META[sym] && KNOWN_META[sym].name) return KNOWN_META[sym].name
@@ -77,10 +89,32 @@ function isList(val) {
   return !!val && typeof val === "object" && typeof val.length === "number"
 }
 
+function isValidRange(range) {
+  return VALID_RANGES.indexOf(range) !== -1
+}
+
+function isValidBarMode(mode) {
+  return VALID_BAR_MODES.indexOf(mode) !== -1
+}
+
+function nextBarMode(mode) {
+  const idx = VALID_BAR_MODES.indexOf(mode)
+  if (idx === -1) return VALID_BAR_MODES[0]
+  return VALID_BAR_MODES[(idx + 1) % VALID_BAR_MODES.length]
+}
+
+function clampRefreshSeconds(value) {
+  const n = Math.floor(Number(value))
+  if (!isFinite(n) || n <= 0) return DEFAULT_REFRESH_SECONDS
+  if (n < MIN_REFRESH_SECONDS) return MIN_REFRESH_SECONDS
+  if (n > MAX_REFRESH_SECONDS) return MAX_REFRESH_SECONDS
+  return n
+}
+
 function copyDefaultSymbols() {
-  var out = []
-  for (var i = 0; i < DEFAULT_SYMBOLS.length; i++) {
-    var d = DEFAULT_SYMBOLS[i]
+  const out = []
+  for (let i = 0; i < DEFAULT_SYMBOLS.length; i++) {
+    const d = DEFAULT_SYMBOLS[i]
     out.push({
       symbol: d.symbol,
       name: d.name,
@@ -93,14 +127,14 @@ function copyDefaultSymbols() {
 
 function normalizeSymbolList(list) {
   if (!isList(list) || list.length === 0) return copyDefaultSymbols()
-  var out = []
-  var seen = {}
-  for (var i = 0; i < list.length && out.length < MAX_SYMBOLS; i++) {
-    var item = list[i]
-    var sym = ""
-    var name = ""
-    var shortLabel = ""
-    var pinned = false
+  const out = []
+  const seen = {}
+  for (let i = 0; i < list.length && out.length < MAX_SYMBOLS; i++) {
+    const item = list[i]
+    let sym = ""
+    let name = ""
+    let shortLabel = ""
+    let pinned = false
     if (typeof item === "string") {
       sym = cleanSymbol(item)
     } else if (item && typeof item === "object") {
@@ -121,33 +155,54 @@ function normalizeSymbolList(list) {
   return out.length > 0 ? out : copyDefaultSymbols()
 }
 
+function resolveActiveSymbol(symbols, activeSymbol) {
+  const normalized = normalizeSymbolList(symbols)
+  const clean = cleanSymbol(activeSymbol)
+  for (let i = 0; i < normalized.length; i++) {
+    if (normalized[i].symbol === clean) return clean
+  }
+  return normalized[0].symbol
+}
+
+function cycleActiveSymbol(symbols, activeSymbol, delta) {
+  const normalized = normalizeSymbolList(symbols)
+  if (normalized.length === 0) return ""
+  const step = Math.trunc(Number(delta))
+  if (normalized.length === 1 || !isFinite(step) || step === 0) {
+    return resolveActiveSymbol(normalized, activeSymbol)
+  }
+  const current = resolveActiveSymbol(normalized, activeSymbol)
+  let idx = 0
+  for (let i = 0; i < normalized.length; i++) {
+    if (normalized[i].symbol === current) {
+      idx = i
+      break
+    }
+  }
+  const len = normalized.length
+  const nextIdx = (((idx + step) % len) + len) % len
+  return normalized[nextIdx].symbol
+}
+
 function parseStateFile(raw) {
-  var fallback = {
+  const fallback = {
     symbols: copyDefaultSymbols(),
-    activeSymbol: "NVDA",
+    activeSymbol: DEFAULT_SYMBOLS[0].symbol,
     range: "1d",
     barMode: "full"
   }
   try {
-    var text = String(raw || "")
+    const text = String(raw || "")
     if (!text || text.length > MAX_RESPONSE_LENGTH) return fallback
-    var data = JSON.parse(text)
+    const data = JSON.parse(text)
     if (!data || typeof data !== "object") return fallback
-    var symbols = normalizeSymbolList(data.symbols)
-    var active = cleanSymbol(data.activeSymbol)
-    var hasActive = false
-    for (var i = 0; i < symbols.length; i++) {
-      if (symbols[i].symbol === active) {
-        hasActive = true
-        break
-      }
-    }
-    if (!hasActive && symbols.length > 0) active = symbols[0].symbol
-    var range = (data.range === "5d" || data.range === "1mo") ? data.range : "1d"
-    var barMode = (data.barMode === "compact" || data.barMode === "price") ? data.barMode : "full"
+    const symbols = normalizeSymbolList(data.symbols)
+    const activeSymbol = resolveActiveSymbol(symbols, data.activeSymbol)
+    const range = isValidRange(data.range) ? data.range : "1d"
+    const barMode = isValidBarMode(data.barMode) ? data.barMode : "full"
     return {
       symbols: symbols,
-      activeSymbol: active,
+      activeSymbol: activeSymbol,
       range: range,
       barMode: barMode
     }
@@ -156,11 +211,25 @@ function parseStateFile(raw) {
   }
 }
 
+function serializeState(state) {
+  const src = (state && typeof state === "object") ? state : {}
+  const symbols = normalizeSymbolList(src.symbols)
+  const activeSymbol = resolveActiveSymbol(symbols, src.activeSymbol)
+  const range = isValidRange(src.range) ? src.range : "1d"
+  const barMode = isValidBarMode(src.barMode) ? src.barMode : "full"
+  return JSON.stringify({
+    symbols: symbols,
+    activeSymbol: activeSymbol,
+    range: range,
+    barMode: barMode
+  }, null, 2)
+}
+
 function addSymbolToList(list, symbol, name) {
-  var sym = cleanSymbol(symbol)
+  const sym = cleanSymbol(symbol)
   if (!sym) return normalizeSymbolList(list)
-  var current = normalizeSymbolList(list)
-  for (var i = 0; i < current.length; i++) {
+  const current = normalizeSymbolList(list)
+  for (let i = 0; i < current.length; i++) {
     if (current[i].symbol === sym) return current
   }
   if (current.length >= MAX_SYMBOLS) return current
@@ -173,11 +242,11 @@ function addSymbolToList(list, symbol, name) {
 }
 
 function togglePinInList(list, symbol) {
-  var sym = cleanSymbol(symbol)
-  var current = normalizeSymbolList(list)
-  var out = []
-  for (var i = 0; i < current.length; i++) {
-    var item = current[i]
+  const sym = cleanSymbol(symbol)
+  const current = normalizeSymbolList(list)
+  const out = []
+  for (let i = 0; i < current.length; i++) {
+    const item = current[i]
     out.push({
       symbol: item.symbol,
       name: item.name,
@@ -189,40 +258,51 @@ function togglePinInList(list, symbol) {
 }
 
 function moveSymbolInList(list, fromIndex, toIndex) {
-  var current = normalizeSymbolList(list)
-  var from = Math.floor(Number(fromIndex))
-  var to = Math.floor(Number(toIndex))
+  const current = normalizeSymbolList(list)
+  const from = Math.floor(Number(fromIndex))
+  let to = Math.floor(Number(toIndex))
   if (!isFinite(from) || !isFinite(to)) return current
   if (from < 0 || from >= current.length) return current
   if (to < 0) to = 0
   if (to >= current.length) to = current.length - 1
   if (from === to) return current
-  var next = current.slice()
-  var item = next.splice(from, 1)[0]
+  const next = current.slice()
+  const item = next.splice(from, 1)[0]
   next.splice(to, 0, item)
   return next
 }
 
+function dragRowShift(index, dragFromIndex, dragTargetIndex, rowPitch) {
+  if (dragFromIndex < 0 || dragTargetIndex < 0 || index === dragFromIndex) return 0
+  if (dragFromIndex < dragTargetIndex) {
+    return (index > dragFromIndex && index <= dragTargetIndex) ? -rowPitch : 0
+  }
+  if (dragFromIndex > dragTargetIndex) {
+    return (index >= dragTargetIndex && index < dragFromIndex) ? rowPitch : 0
+  }
+  return 0
+}
+
 function removeSymbolFromList(list, symbol) {
-  var sym = cleanSymbol(symbol)
-  var current = normalizeSymbolList(list)
+  const sym = cleanSymbol(symbol)
+  const current = normalizeSymbolList(list)
   if (current.length <= 1) return current
-  var filtered = []
-  for (var i = 0; i < current.length; i++) {
+  const filtered = []
+  for (let i = 0; i < current.length; i++) {
     if (current[i].symbol !== sym) filtered.push(current[i])
   }
   return filtered.length > 0 ? filtered : current
 }
 
 function sparkUrl(symbols, range, host) {
-  var normalized = normalizeSymbolList(symbols)
-  var clean = []
-  for (var i = 0; i < normalized.length; i++) {
+  const normalized = normalizeSymbolList(symbols)
+  const clean = []
+  for (let i = 0; i < normalized.length; i++) {
     clean.push(encodeURIComponent(normalized[i].symbol))
   }
-  var r = (range === "5d" || range === "1mo") ? range : "1d"
-  var interval = r === "1d" ? "5m" : (r === "5d" ? "15m" : "1d")
-  var apiHost = (host === "query2.finance.yahoo.com") ? host : "query1.finance.yahoo.com"
+  const r = isValidRange(range) ? range : "1d"
+  const interval = r === "1d" ? "5m" : (r === "5d" ? "15m" : "1d")
+  const apiHost = SPARK_HOSTS.indexOf(host) !== -1 ? host : SPARK_HOSTS[0]
   return "https://" + apiHost + "/v8/finance/spark?symbols="
     + clean.join(",")
     + "&range=" + r
@@ -230,27 +310,38 @@ function sparkUrl(symbols, range, host) {
 }
 
 function chartUrl(symbol) {
-  var sym = cleanSymbol(symbol)
+  const sym = cleanSymbol(symbol)
   if (!sym) return ""
   return "https://finance.yahoo.com/chart/" + encodeURIComponent(sym)
 }
 
 function searchUrl(query) {
-  var q = String(query || "").replace(/^\s+|\s+$/g, "").slice(0, 40)
+  const q = String(query || "").replace(/^\s+|\s+$/g, "").slice(0, 40)
   if (!q) return ""
   return "https://query2.finance.yahoo.com/v1/finance/search?q="
     + encodeURIComponent(q)
-    + "&quotesCount=6&newsCount=0"
+    + "&quotesCount=" + MAX_SEARCH_RESULTS
+    + "&newsCount=0"
+}
+
+function filterFinitePoints(points) {
+  if (!isList(points) || points.length === 0) return []
+  const out = []
+  for (let i = 0; i < points.length; i++) {
+    const v = Number(points[i])
+    if (isFinite(v)) out.push(v)
+  }
+  return out
 }
 
 function downsamplePoints(arr, maxCount) {
   if (!isList(arr) || arr.length === 0) return []
-  var limit = maxCount || MAX_POINTS
+  const limit = maxCount || MAX_POINTS
   if (arr.length <= limit) return arr
-  var out = []
-  var step = (arr.length - 1) / (limit - 1)
-  for (var i = 0; i < limit; i++) {
-    var idx = Math.min(arr.length - 1, Math.round(i * step))
+  const out = []
+  const step = (arr.length - 1) / (limit - 1)
+  for (let i = 0; i < limit; i++) {
+    const idx = Math.min(arr.length - 1, Math.round(i * step))
     out.push(arr[idx])
   }
   return out
@@ -258,24 +349,27 @@ function downsamplePoints(arr, maxCount) {
 
 function parseSparkResponse(raw) {
   try {
-    var text = String(raw || "").replace(/^\s+|\s+$/g, "")
+    const text = String(raw || "").replace(/^\s+|\s+$/g, "")
     if (!text || text.length > MAX_RESPONSE_LENGTH) return null
-    var data = JSON.parse(text)
+    const data = JSON.parse(text)
     if (!data || typeof data !== "object") return null
 
-    var out = {}
-    var keys = Object.keys(data)
-    for (var i = 0; i < keys.length && i < MAX_SYMBOLS; i++) {
-      var sym = cleanSymbol(keys[i])
-      var entry = data[keys[i]]
+    const out = {}
+    let parsedCount = 0
+    const keys = Object.keys(data)
+    const maxScan = Math.min(keys.length, MAX_SYMBOLS * 2)
+    for (let i = 0; i < maxScan && parsedCount < MAX_SYMBOLS; i++) {
+      const sym = cleanSymbol(keys[i])
+      const entry = data[keys[i]]
       if (!sym || !entry || typeof entry !== "object") continue
 
-      var rawCloses = isList(entry.close) ? entry.close : []
-      var validCloses = []
-      var high = -Infinity
-      var low = Infinity
-      for (var j = 0; j < rawCloses.length; j++) {
-        var v = Number(rawCloses[j])
+      const rawCloses = isList(entry.close) ? entry.close : []
+      const closeLimit = Math.min(rawCloses.length, MAX_RAW_CLOSES)
+      const validCloses = []
+      let high = -Infinity
+      let low = Infinity
+      for (let j = 0; j < closeLimit; j++) {
+        const v = Number(rawCloses[j])
         if (isFinite(v) && v > 0) {
           validCloses.push(v)
           if (v > high) high = v
@@ -284,13 +378,13 @@ function parseSparkResponse(raw) {
       }
       if (validCloses.length === 0) continue
 
-      var price = validCloses[validCloses.length - 1]
-      var prev = Number(entry.chartPreviousClose)
+      const price = validCloses[validCloses.length - 1]
+      let prev = Number(entry.chartPreviousClose)
       if (!isFinite(prev) || prev <= 0) prev = Number(entry.previousClose)
       if (!isFinite(prev) || prev <= 0) prev = validCloses[0]
 
-      var change = price - prev
-      var changePercent = prev > 0 ? (change / prev) * 100 : 0
+      const change = price - prev
+      const changePercent = prev > 0 ? (change / prev) * 100 : 0
 
       out[sym] = {
         symbol: sym,
@@ -303,8 +397,9 @@ function parseSparkResponse(raw) {
         points: downsamplePoints(validCloses, MAX_POINTS),
         up: change >= 0
       }
+      parsedCount++
     }
-    return Object.keys(out).length > 0 ? out : null
+    return parsedCount > 0 ? out : null
   } catch (e) {
     return null
   }
@@ -312,30 +407,31 @@ function parseSparkResponse(raw) {
 
 function parseSearchResults(raw, existingSymbols) {
   try {
-    var text = String(raw || "").replace(/^\s+|\s+$/g, "")
+    const text = String(raw || "").replace(/^\s+|\s+$/g, "")
     if (!text || text.length > MAX_RESPONSE_LENGTH) return []
-    var data = JSON.parse(text)
+    const data = JSON.parse(text)
     if (!data || !isList(data.quotes)) return []
 
-    var existingMap = {}
+    const existingMap = {}
     if (isList(existingSymbols)) {
-      for (var k = 0; k < existingSymbols.length; k++) {
-        var es = existingSymbols[k]
-        var symKey = typeof es === "string" ? es : (es && es.symbol ? es.symbol : "")
+      for (let k = 0; k < existingSymbols.length; k++) {
+        const es = existingSymbols[k]
+        const symKey = typeof es === "string" ? cleanSymbol(es) : (es && es.symbol ? cleanSymbol(es.symbol) : "")
         if (symKey) existingMap[symKey] = true
       }
     }
 
-    var out = []
-    for (var i = 0; i < data.quotes.length && out.length < 6; i++) {
-      var q = data.quotes[i]
+    const out = []
+    const scanLimit = Math.min(data.quotes.length, MAX_SEARCH_CANDIDATES)
+    for (let i = 0; i < scanLimit && out.length < MAX_SEARCH_RESULTS; i++) {
+      const q = data.quotes[i]
       if (!q || typeof q !== "object") continue
-      var sym = cleanSymbol(q.symbol)
+      const sym = cleanSymbol(q.symbol)
       if (!sym || existingMap[sym]) continue
-      var qType = String(q.quoteType || "").toUpperCase()
+      const qType = String(q.quoteType || "").toUpperCase()
       if (qType && qType !== "EQUITY" && qType !== "ETF" && qType !== "INDEX") continue
-      var name = neutralizeMarkup(q.shortname || q.longname || sym, 40)
-      var exch = neutralizeMarkup(q.exchDisp || q.exchange || "", 20)
+      const name = neutralizeMarkup(q.shortname || q.longname || sym, 40)
+      const exch = neutralizeMarkup(q.exchDisp || q.exchange || "", 20)
       out.push({
         symbol: sym,
         name: name,
@@ -353,38 +449,34 @@ function parseSearchResults(raw, existingSymbols) {
 // US Eastern Time is UTC-4 during EDT (2nd Sunday in March to 1st Sunday in Nov)
 // and UTC-5 during EST.
 function isUsDst(utcDate) {
-  var year = utcDate.getUTCFullYear()
-  var month = utcDate.getUTCMonth() // 0 = Jan, 2 = Mar, 10 = Nov
+  const year = utcDate.getUTCFullYear()
+  const month = utcDate.getUTCMonth()
   if (month < 2 || month > 10) return false
   if (month > 2 && month < 10) return true
 
-  // Second Sunday in March at 07:00 UTC (2:00 AM EST)
-  var mar1Day = new Date(Date.UTC(year, 2, 1)).getUTCDay()
-  var secondSundayMar = 8 + ((7 - mar1Day) % 7)
+  const mar1Day = new Date(Date.UTC(year, 2, 1)).getUTCDay()
+  const secondSundayMar = 8 + ((7 - mar1Day) % 7)
   if (month === 2) {
-    var dstStart = Date.UTC(year, 2, secondSundayMar, 7, 0, 0)
+    const dstStart = Date.UTC(year, 2, secondSundayMar, 7, 0, 0)
     return utcDate.getTime() >= dstStart
   }
 
-  // First Sunday in November at 06:00 UTC (2:00 AM EDT)
-  var nov1Day = new Date(Date.UTC(year, 10, 1)).getUTCDay()
-  var firstSundayNov = 1 + ((7 - nov1Day) % 7)
-  var dstEnd = Date.UTC(year, 10, firstSundayNov, 6, 0, 0)
+  const nov1Day = new Date(Date.UTC(year, 10, 1)).getUTCDay()
+  const firstSundayNov = 1 + ((7 - nov1Day) % 7)
+  const dstEnd = Date.UTC(year, 10, firstSundayNov, 6, 0, 0)
   return utcDate.getTime() < dstEnd
 }
 
 function usMarketStatus(nowMs) {
-  var ms = (typeof nowMs === "number" && isFinite(nowMs)) ? nowMs : Date.now()
-  var utc = new Date(ms)
-  var offsetHours = isUsDst(utc) ? -4 : -5
-  var et = new Date(ms + offsetHours * 3600000)
-  var day = et.getUTCDay() // 0 = Sun, 6 = Sat
+  const ms = (typeof nowMs === "number" && isFinite(nowMs)) ? nowMs : Date.now()
+  const utc = new Date(ms)
+  const offsetHours = isUsDst(utc) ? -4 : -5
+  const et = new Date(ms + offsetHours * 3600000)
+  const day = et.getUTCDay()
   if (day === 0 || day === 6) return "closed"
 
-  var minutes = et.getUTCHours() * 60 + et.getUTCMinutes()
-  // Pre-market: 04:00 (240) to 09:30 (570)
-  // Regular market: 09:30 (570) to 16:00 (960)
-  // After hours: 16:00 (960) to 20:00 (1200)
+  const minutes = et.getUTCHours() * 60 + et.getUTCMinutes()
+  // Pre-market 04:00-09:30, Regular 09:30-16:00, After-hours 16:00-20:00 ET
   if (minutes >= 570 && minutes < 960) return "open"
   if (minutes >= 240 && minutes < 570) return "pre"
   if (minutes >= 960 && minutes < 1200) return "after"
@@ -392,40 +484,40 @@ function usMarketStatus(nowMs) {
 }
 
 function formatPrice(value, fmt) {
-  var n = Number(value)
+  const n = Number(value)
   if (!isFinite(n)) return "—"
-  var decimals = n >= 1000 ? 2 : 2
+  const decimals = 2
   if (typeof fmt === "function") return fmt(n, decimals)
   return n.toFixed(decimals)
 }
 
 function formatSignedPercent(value, fmt) {
-  var n = Number(value)
+  const n = Number(value)
   if (!isFinite(n)) return "—"
-  var sign = n > 0 ? "+" : (n < 0 ? "−" : "")
-  var absVal = Math.abs(n)
-  var formatted = typeof fmt === "function" ? fmt(absVal, 2) : absVal.toFixed(2)
+  const sign = n > 0 ? "+" : (n < 0 ? "−" : "")
+  const absVal = Math.abs(n)
+  const formatted = typeof fmt === "function" ? fmt(absVal, 2) : absVal.toFixed(2)
   return sign + formatted + "%"
 }
 
 function formatSignedChange(value, fmt) {
-  var n = Number(value)
+  const n = Number(value)
   if (!isFinite(n)) return "—"
-  var sign = n > 0 ? "+" : (n < 0 ? "−" : "")
-  var absVal = Math.abs(n)
-  var formatted = typeof fmt === "function" ? fmt(absVal, 2) : absVal.toFixed(2)
+  const sign = n > 0 ? "+" : (n < 0 ? "−" : "")
+  const absVal = Math.abs(n)
+  const formatted = typeof fmt === "function" ? fmt(absVal, 2) : absVal.toFixed(2)
   return sign + "$" + formatted
 }
 
 function formatOneTickerForBar(symbolItem, quote, barMode, fmt) {
   if (!symbolItem) return ""
-  var label = neutralizeMarkup(symbolItem.shortLabel || symbolItem.symbol, 10)
+  const label = neutralizeMarkup(symbolItem.shortLabel || symbolItem.symbol, 10)
   if (!quote || !isFinite(quote.price)) {
     return "󰞱 " + label
   }
-  var arrow = quote.up ? "󰔵" : "󰔳"
-  var pct = formatSignedPercent(quote.changePercent, fmt)
-  var price = formatPrice(quote.price, fmt)
+  const arrow = quote.up ? "󰔵" : "󰔳"
+  const pct = formatSignedPercent(quote.changePercent, fmt)
+  const price = formatPrice(quote.price, fmt)
   if (barMode === "compact") {
     return arrow + " " + label + " " + pct
   }
@@ -443,47 +535,80 @@ function barLabelFor(symbolItem, quote, barMode, vertical, fmt) {
 
 function barLabelForPinned(symbols, activeItem, quotes, barMode, vertical, fmt) {
   if (vertical) return "󰞱"
-  var pinned = []
+  const pinned = []
   if (isList(symbols)) {
-    for (var p = 0; p < symbols.length; p++) {
+    for (let p = 0; p < symbols.length; p++) {
       if (symbols[p] && symbols[p].pinned) pinned.push(symbols[p])
     }
   }
   if (pinned.length === 0) {
     return barLabelFor(activeItem, activeItem && quotes ? quotes[activeItem.symbol] : null, barMode, vertical, fmt)
   }
-  var parts = []
-  for (var i = 0; i < pinned.length && i < 4; i++) {
-    var item = pinned[i]
-    var q = quotes ? quotes[item.symbol] : null
+  const parts = []
+  for (let i = 0; i < pinned.length && i < MAX_PINNED_IN_BAR; i++) {
+    const item = pinned[i]
+    const q = quotes ? quotes[item.symbol] : null
     parts.push(formatOneTickerForBar(item, q, barMode, fmt))
   }
   return neutralizeMarkup(parts.join("   "), 160)
 }
 
+function tooltipTextFor(activeItem, titleFallback, hintTemplate) {
+  const base = activeItem ? (activeItem.name + " (" + activeItem.symbol + ")") : String(titleFallback || "")
+  const safeBase = neutralizeMarkup(base, 60)
+  const template = String(hintTemplate || "%1")
+  return neutralizeMarkup(template.replace("%1", safeBase), 140)
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
+    MAX_SYMBOLS: MAX_SYMBOLS,
+    MAX_POINTS: MAX_POINTS,
+    MAX_RESPONSE_LENGTH: MAX_RESPONSE_LENGTH,
+    MAX_RAW_CLOSES: MAX_RAW_CLOSES,
+    MAX_SEARCH_CANDIDATES: MAX_SEARCH_CANDIDATES,
+    MAX_SEARCH_RESULTS: MAX_SEARCH_RESULTS,
+    MAX_PINNED_IN_BAR: MAX_PINNED_IN_BAR,
+    MIN_REFRESH_SECONDS: MIN_REFRESH_SECONDS,
+    MAX_REFRESH_SECONDS: MAX_REFRESH_SECONDS,
+    DEFAULT_REFRESH_SECONDS: DEFAULT_REFRESH_SECONDS,
+    CLOSED_REFRESH_SECONDS: CLOSED_REFRESH_SECONDS,
+    VALID_RANGES: VALID_RANGES,
+    VALID_BAR_MODES: VALID_BAR_MODES,
+    SPARK_HOSTS: SPARK_HOSTS,
     DEFAULT_SYMBOLS: DEFAULT_SYMBOLS,
+    KNOWN_META: KNOWN_META,
     neutralizeMarkup: neutralizeMarkup,
     cleanSymbol: cleanSymbol,
     shortLabelFor: shortLabelFor,
     nameFor: nameFor,
+    isValidRange: isValidRange,
+    isValidBarMode: isValidBarMode,
+    nextBarMode: nextBarMode,
+    clampRefreshSeconds: clampRefreshSeconds,
     normalizeSymbolList: normalizeSymbolList,
+    resolveActiveSymbol: resolveActiveSymbol,
+    cycleActiveSymbol: cycleActiveSymbol,
     parseStateFile: parseStateFile,
+    serializeState: serializeState,
     addSymbolToList: addSymbolToList,
     togglePinInList: togglePinInList,
     moveSymbolInList: moveSymbolInList,
+    dragRowShift: dragRowShift,
     removeSymbolFromList: removeSymbolFromList,
     sparkUrl: sparkUrl,
     chartUrl: chartUrl,
     searchUrl: searchUrl,
+    filterFinitePoints: filterFinitePoints,
     parseSparkResponse: parseSparkResponse,
     parseSearchResults: parseSearchResults,
+    isUsDst: isUsDst,
     usMarketStatus: usMarketStatus,
     formatPrice: formatPrice,
     formatSignedPercent: formatSignedPercent,
     formatSignedChange: formatSignedChange,
     barLabelFor: barLabelFor,
-    barLabelForPinned: barLabelForPinned
+    barLabelForPinned: barLabelForPinned,
+    tooltipTextFor: tooltipTextFor
   }
 }
