@@ -154,6 +154,7 @@ BarWidget {
     printErrors: false
     onFileChanged: reload()
     onLoaded: {
+      if (root.isDemoMode) return
       const raw = text()
       if (raw.trim() !== "" && raw.trim() === root._lastSavedPayload.trim()) return
       const parsed = Model.parseStateFile(raw)
@@ -161,10 +162,10 @@ BarWidget {
       root.activeSymbol = parsed.activeSymbol
       root.range = parsed.range
       root.barMode = parsed.barMode
-      if (!root.isDemoMode) Qt.callLater(function() { root.refresh(true) })
+      Qt.callLater(function() { if (!root.isDemoMode) root.refresh(true) })
     }
     onLoadFailed: {
-      if (!root.isDemoMode) Qt.callLater(function() { root.refresh(false) })
+      Qt.callLater(function() { if (!root.isDemoMode) root.refresh(false) })
     }
   }
 
@@ -429,9 +430,9 @@ BarWidget {
   }
 
   Component.onCompleted: {
-    if (!root.isDemoMode) {
-      Qt.callLater(function() { root.refresh(false) })
-    }
+    Qt.callLater(function() {
+      if (!root.isDemoMode) root.refresh(false)
+    })
   }
 
   Component.onDestruction: {
