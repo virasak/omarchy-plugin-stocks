@@ -1,5 +1,7 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
+import "Model.js" as Model
 
 Canvas {
   id: root
@@ -7,32 +9,40 @@ Canvas {
   property var points: []
   property real previousClose: 0
   property color lineColor: "#3fb950"
-  property color baselineColor: Qt.rgba(1, 1, 1, 0.22)
+  property color baselineColor: Util.alpha(Commons.Color.popups.text, 0.22)
   property real lineWidth: Math.max(1.5, Style.spaceReal(1.6))
   property bool showFill: true
   property bool showBaseline: true
 
-  onPointsChanged: requestPaint()
-  onPreviousCloseChanged: requestPaint()
-  onLineColorChanged: requestPaint()
-  onWidthChanged: requestPaint()
-  onHeightChanged: requestPaint()
+  function repaint() {
+    if (visible && width > 2 && height > 2) requestPaint()
+  }
+
+  onPointsChanged: repaint()
+  onPreviousCloseChanged: repaint()
+  onLineColorChanged: repaint()
+  onBaselineColorChanged: repaint()
+  onLineWidthChanged: repaint()
+  onShowFillChanged: repaint()
+  onShowBaselineChanged: repaint()
+  onWidthChanged: repaint()
+  onHeightChanged: repaint()
+  onVisibleChanged: repaint()
 
   onPaint: {
-    var ctx = getContext("2d")
+    const ctx = getContext("2d")
     ctx.reset()
-    var w = width
-    var h = height
-    if (w <= 2 || h <= 2) return
+    const w = width
+    const h = height
+    if (!visible || w <= 2 || h <= 2) return
 
-    var pts = points
-    if (!pts || typeof pts.length !== "number" || pts.length < 2) return
+    const pts = Model.filterFinitePoints(points)
+    if (pts.length < 2) return
 
-    var minVal = Infinity
-    var maxVal = -Infinity
-    for (var i = 0; i < pts.length; i++) {
-      var v = Number(pts[i])
-      if (!isFinite(v)) continue
+    let minVal = Infinity
+    let maxVal = -Infinity
+    for (let i = 0; i < pts.length; i++) {
+      const v = pts[i]
       if (v < minVal) minVal = v
       if (v > maxVal) maxVal = v
     }
@@ -42,17 +52,17 @@ Canvas {
     }
     if (!isFinite(minVal) || !isFinite(maxVal)) return
 
-    var span = maxVal - minVal
+    let span = maxVal - minVal
     if (span <= 0) span = 1
-    var padY = Math.max(2, h * 0.1)
-    var usableH = Math.max(1, h - padY * 2)
+    const padY = Math.max(2, h * 0.1)
+    const usableH = Math.max(1, h - padY * 2)
 
     function yFor(val) {
       return padY + (1 - (val - minVal) / span) * usableH
     }
 
     if (showBaseline && isFinite(previousClose) && previousClose > 0) {
-      var baseY = Math.round(yFor(previousClose)) + 0.5
+      const baseY = Math.round(yFor(previousClose)) + 0.5
       ctx.save()
       ctx.beginPath()
       ctx.strokeStyle = baselineColor
@@ -64,23 +74,23 @@ Canvas {
       ctx.restore()
     }
 
-    var stepX = w / (pts.length - 1)
+    const stepX = w / (pts.length - 1)
 
     if (showFill) {
       ctx.save()
       ctx.beginPath()
-      for (var j = 0; j < pts.length; j++) {
-        var fx = j * stepX
-        var fy = yFor(Number(pts[j]))
+      for (let j = 0; j < pts.length; j++) {
+        const fx = j * stepX
+        const fy = yFor(pts[j])
         if (j === 0) ctx.moveTo(fx, fy)
         else ctx.lineTo(fx, fy)
       }
       ctx.lineTo(w, h)
       ctx.lineTo(0, h)
       ctx.closePath()
-      var grad = ctx.createLinearGradient(0, 0, 0, h)
-      grad.addColorStop(0, Qt.rgba(lineColor.r, lineColor.g, lineColor.b, 0.26))
-      grad.addColorStop(1, Qt.rgba(lineColor.r, lineColor.g, lineColor.b, 0.0))
+      const grad = ctx.createLinearGradient(0, 0, 0, h)
+      grad.addColorStop(0, Util.alpha(lineColor, 0.26))
+      grad.addColorStop(1, Util.alpha(lineColor, 0.0))
       ctx.fillStyle = grad
       ctx.fill()
       ctx.restore()
@@ -92,9 +102,9 @@ Canvas {
     ctx.lineWidth = lineWidth
     ctx.lineJoin = "round"
     ctx.lineCap = "round"
-    for (var k = 0; k < pts.length; k++) {
-      var lx = k * stepX
-      var ly = yFor(Number(pts[k]))
+    for (let k = 0; k < pts.length; k++) {
+      const lx = k * stepX
+      const ly = yFor(pts[k])
       if (k === 0) ctx.moveTo(lx, ly)
       else ctx.lineTo(lx, ly)
     }

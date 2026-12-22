@@ -18,15 +18,10 @@
   "action.unpin": "Unpin %1 from top bar",
   "action.remove": "Remove %1",
   "action.reorder": "Drag to reorder",
-  "action.barFormat": "Toggle bar display mode",
   "stats.high": "HIGH",
   "stats.low": "LOW",
   "stats.prev": "PREV",
   "empty.loading": "Loading quotes...",
   "empty.offline": "Unable to reach market feed",
-  "tooltip.hint": "%1 · Click for watchlist · Scroll to switch · Right-click to refresh",
-  "watchlist.count": {
-    "one": "%1 symbol",
-    "other": "%1 symbols"
-  }
+  "tooltip.hint": "%1 · Click for watchlist · Scroll to switch · Right-click to refresh"
 }
