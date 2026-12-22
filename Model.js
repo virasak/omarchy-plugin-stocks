@@ -188,6 +188,21 @@ function togglePinInList(list, symbol) {
   return out
 }
 
+function moveSymbolInList(list, fromIndex, toIndex) {
+  var current = normalizeSymbolList(list)
+  var from = Math.floor(Number(fromIndex))
+  var to = Math.floor(Number(toIndex))
+  if (!isFinite(from) || !isFinite(to)) return current
+  if (from < 0 || from >= current.length) return current
+  if (to < 0) to = 0
+  if (to >= current.length) to = current.length - 1
+  if (from === to) return current
+  var next = current.slice()
+  var item = next.splice(from, 1)[0]
+  next.splice(to, 0, item)
+  return next
+}
+
 function removeSymbolFromList(list, symbol) {
   var sym = cleanSymbol(symbol)
   var current = normalizeSymbolList(list)
@@ -212,6 +227,12 @@ function sparkUrl(symbols, range, host) {
     + clean.join(",")
     + "&range=" + r
     + "&interval=" + interval
+}
+
+function chartUrl(symbol) {
+  var sym = cleanSymbol(symbol)
+  if (!sym) return ""
+  return "https://finance.yahoo.com/chart/" + encodeURIComponent(sym)
 }
 
 function searchUrl(query) {
@@ -451,8 +472,10 @@ if (typeof module !== "undefined") {
     parseStateFile: parseStateFile,
     addSymbolToList: addSymbolToList,
     togglePinInList: togglePinInList,
+    moveSymbolInList: moveSymbolInList,
     removeSymbolFromList: removeSymbolFromList,
     sparkUrl: sparkUrl,
+    chartUrl: chartUrl,
     searchUrl: searchUrl,
     parseSparkResponse: parseSparkResponse,
     parseSearchResults: parseSearchResults,

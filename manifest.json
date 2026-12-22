@@ -16,6 +16,6 @@
     "description": "Watch US stocks and indices in the top bar",
     "category": "Info",
     "allowMultiple": false,
-    "defaultSection": "centerEnd"
+    "defaultSection": "center"
   }
 }

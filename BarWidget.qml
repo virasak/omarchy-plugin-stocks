@@ -31,8 +31,13 @@ BarWidget {
   property real demoPrice: NaN
   property real demoChangePercent: NaN
 
-  // Search / Add Ticker state
+  // Search / Add Ticker / Edit Mode state
+  property bool editMode: false
   property bool addingSymbol: false
+  property int dragFromIndex: -1
+  property int dragTargetIndex: -1
+  property real dragStartY: 0
+  property real dragOffsetY: 0
   property var searchResults: []
   property int searchSelectedIndex: 0
   property string pendingSearchQuery: ""
@@ -56,8 +61,23 @@ BarWidget {
   }
 
   function close() {
+    cancelDrag()
     if (addingSymbol) stopAdding()
+    editMode = false
     popupOpen = false
+  }
+
+  function exitEditMode() {
+    cancelDrag()
+    if (addingSymbol) stopAdding()
+    editMode = false
+  }
+
+  function cancelDrag() {
+    dragFromIndex = -1
+    dragTargetIndex = -1
+    dragStartY = 0
+    dragOffsetY = 0
   }
 
   function fmtNum(val, decimals) {
@@ -217,8 +237,21 @@ BarWidget {
     saveState()
   }
 
+  function openChart(sym) {
+    var url = Model.chartUrl(sym)
+    if (!url) return
+    Qt.openUrlExternally(url)
+  }
+
+  function moveTicker(fromIndex, toIndex) {
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return
+    root.symbols = Model.moveSymbolInList(root.symbols, fromIndex, toIndex)
+    saveState()
+  }
+
   function removeTicker(sym) {
     if (root.symbols.length <= 1) return
+    cancelDrag()
     var next = Model.removeSymbolFromList(root.symbols, sym)
     root.symbols = next
     var stillHasActive = false
@@ -441,7 +474,7 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(340))
+    contentWidth: popup.fittedContentWidth(Style.space(376))
     contentHeight: popup.fittedContentHeight(mainColumn.implicitHeight, Style.space(620))
 
     Column {
@@ -702,8 +735,11 @@ BarWidget {
 
       // ---- Watchlist Rows
       Column {
+        id: watchlistCol
         width: parent.width
         spacing: Style.space(4)
+
+        readonly property real rowPitch: Style.space(36) + spacing
 
         Repeater {
           model: root.symbols
@@ -716,28 +752,50 @@ BarWidget {
             readonly property var rowQuote: root.quotes[modelData.symbol] || null
             readonly property bool isCurrent: modelData.symbol === root.activeSymbol
             readonly property bool isUp: !rowQuote || rowQuote.up
+            readonly property bool isDragging: root.dragFromIndex === index
+            readonly property real shiftY: {
+              if (root.dragFromIndex < 0 || root.dragTargetIndex < 0 || isDragging) return 0
+              if (root.dragFromIndex < root.dragTargetIndex) {
+                return (index > root.dragFromIndex && index <= root.dragTargetIndex) ? -watchlistCol.rowPitch : 0
+              }
+              if (root.dragFromIndex > root.dragTargetIndex) {
+                return (index >= root.dragTargetIndex && index < root.dragFromIndex) ? watchlistCol.rowPitch : 0
+              }
+              return 0
+            }
 
             width: parent.width
             height: Style.space(36)
+            z: isDragging ? 10 : 0
             radius: Style.cornerRadius
-            color: isCurrent
+            color: (isCurrent || isDragging)
               ? Style.selectedFillFor(root.fgColor, Commons.Color.accent)
-              : (rowHover.hovered ? Style.hoverFillFor(root.fgColor, Commons.Color.accent) : "transparent")
-            border.width: isCurrent ? 1 : 0
-            border.color: Style.selectedBorderFor(root.fgColor, Commons.Color.accent)
+              : (rowHover.hovered && root.dragFromIndex < 0 ? Style.hoverFillFor(root.fgColor, Commons.Color.accent) : "transparent")
+            border.width: (isCurrent || isDragging) ? 1 : 0
+            border.color: isDragging ? Commons.Color.accent : Style.selectedBorderFor(root.fgColor, Commons.Color.accent)
+
+            transform: Translate {
+              y: rowItem.isDragging ? root.dragOffsetY : rowItem.shiftY
+              Behavior on y {
+                enabled: !rowItem.isDragging && root.dragFromIndex >= 0
+                NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic }
+              }
+            }
 
             HoverHandler {
               id: rowHover
-              cursorShape: Qt.PointingHandCursor
+              cursorShape: root.dragFromIndex >= 0 ? Qt.ClosedHandCursor : Qt.PointingHandCursor
             }
 
             TapHandler {
+              enabled: root.dragFromIndex < 0
               onTapped: root.selectSymbol(rowItem.modelData.symbol)
             }
 
-            // Left: Toolbar pin checkbox
+            // Left: Toolbar pin checkbox (normal mode)
             Rectangle {
               id: pinCheck
+              visible: !root.editMode
               anchors.left: parent.left
               anchors.leftMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
@@ -775,6 +833,75 @@ BarWidget {
                   mouse.accepted = true
                   root.togglePin(rowItem.modelData.symbol)
                 }
+              }
+            }
+
+            // Left: Drag handle (edit mode)
+            Item {
+              id: dragHandle
+              visible: root.editMode
+              anchors.left: parent.left
+              anchors.leftMargin: Style.space(8)
+              anchors.verticalCenter: parent.verticalCenter
+              width: Style.space(20)
+              height: parent.height
+
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "󰇝"
+                color: !dragMouse.enabled
+                  ? root.faintColor
+                  : (rowItem.isDragging || dragMouse.containsMouse ? root.fgColor : root.dimColor)
+                font.family: root.fontName
+                font.pixelSize: Style.font.body
+              }
+
+              MouseArea {
+                id: dragMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                preventStealing: true
+                enabled: root.editMode && root.symbols.length > 1
+                cursorShape: !enabled ? Qt.ArrowCursor : (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
+
+                onPressed: function(mouse) {
+                  mouse.accepted = true
+                  root.dragFromIndex = rowItem.index
+                  root.dragTargetIndex = rowItem.index
+                  root.dragStartY = dragHandle.mapToItem(watchlistCol, 0, mouse.y).y
+                  root.dragOffsetY = 0
+                }
+
+                onPositionChanged: function(mouse) {
+                  if (!rowItem.isDragging) return
+                  var currentY = dragHandle.mapToItem(watchlistCol, 0, mouse.y).y
+                  var dy = currentY - root.dragStartY
+                  var minDy = -rowItem.index * watchlistCol.rowPitch
+                  var maxDy = (root.symbols.length - 1 - rowItem.index) * watchlistCol.rowPitch
+                  root.dragOffsetY = Math.max(minDy, Math.min(maxDy, dy))
+                  var target = Math.round(rowItem.index + root.dragOffsetY / watchlistCol.rowPitch)
+                  root.dragTargetIndex = Math.max(0, Math.min(root.symbols.length - 1, target))
+                }
+
+                onReleased: {
+                  var from = root.dragFromIndex
+                  var to = root.dragTargetIndex
+                  root.cancelDrag()
+                  if (from >= 0 && to >= 0 && from !== to) {
+                    root.moveTicker(from, to)
+                  }
+                }
+
+                onCanceled: {
+                  root.cancelDrag()
+                }
+              }
+
+              PanelToolTip {
+                visible: dragMouse.containsMouse && root.dragFromIndex < 0 && dragMouse.enabled
+                text: strings.t("action.reorder")
+                fontFamily: root.fontName
               }
             }
 
@@ -825,12 +952,12 @@ BarWidget {
               lineWidth: 1.4
             }
 
-            // Right: Price + % Badge + Remove button
+            // Right: Price + % Badge + Chart / Remove button
             Row {
               anchors.right: parent.right
               anchors.rightMargin: Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(6)
+              spacing: Style.space(5)
 
               Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -870,7 +997,20 @@ BarWidget {
               }
 
               PanelActionButton {
-                visible: rowHover.hovered && root.symbols.length > 1
+                visible: !root.editMode
+                anchors.verticalCenter: parent.verticalCenter
+                iconText: "󰏌"
+                fontSize: Style.font.caption
+                tooltipText: Model.neutralizeMarkup(strings.t("action.chart").arg(rowItem.modelData.shortLabel || rowItem.modelData.symbol), 60)
+                foreground: root.dimColor
+                hoverColor: root.fgColor
+                fontFamily: root.fontName
+                onClicked: root.openChart(rowItem.modelData.symbol)
+              }
+
+              PanelActionButton {
+                visible: root.editMode
+                enabled: root.symbols.length > 1
                 anchors.verticalCenter: parent.verticalCenter
                 iconText: "✕"
                 fontSize: Style.font.caption
@@ -885,7 +1025,7 @@ BarWidget {
         }
       }
 
-      // ---- Add Symbol Button / Inline Search
+      // ---- Edit Mode / Add Symbol Button / Inline Search
       Column {
         width: parent.width
         spacing: Style.space(6)
@@ -893,13 +1033,41 @@ BarWidget {
         Button {
           width: parent.width
           height: Style.spacing.controlHeight
-          visible: !root.addingSymbol
-          text: strings.t("search.add")
+          visible: !root.editMode
+          text: strings.t("edit.enter")
           fontSize: Style.font.bodySmall
           foreground: root.fgColor
           fontFamily: root.fontName
           bordered: true
-          onClicked: root.startAdding()
+          onClicked: root.editMode = true
+        }
+
+        Row {
+          width: parent.width
+          spacing: Style.space(6)
+          visible: root.editMode && !root.addingSymbol
+
+          Button {
+            width: Math.floor((parent.width - parent.spacing) / 2)
+            height: Style.spacing.controlHeight
+            text: strings.t("search.add")
+            fontSize: Style.font.bodySmall
+            foreground: root.fgColor
+            fontFamily: root.fontName
+            bordered: true
+            onClicked: root.startAdding()
+          }
+
+          Button {
+            width: parent.width - parent.spacing - Math.floor((parent.width - parent.spacing) / 2)
+            height: Style.spacing.controlHeight
+            text: strings.t("edit.done")
+            fontSize: Style.font.bodySmall
+            foreground: root.fgColor
+            fontFamily: root.fontName
+            bordered: true
+            onClicked: root.exitEditMode()
+          }
         }
 
         TextField {
