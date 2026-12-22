@@ -13,8 +13,8 @@ BarWidget {
   implicitHeight: button.implicitHeight
 
   property bool popupOpen: false
-  property var symbols: Model.DEFAULT_SYMBOLS.slice()
-  property string activeSymbol: "NVDA"
+  property var symbols: Model.copyDefaultSymbols()
+  property string activeSymbol: Model.DEFAULT_SYMBOLS.length > 0 ? Model.DEFAULT_SYMBOLS[0].symbol : ""
   property string range: "1d"
   property string barMode: "full"
   property var quotes: ({})
@@ -86,7 +86,7 @@ BarWidget {
 
   readonly property var activeItem: {
     if (demoSymbol !== "") {
-      var cleanDemo = Model.cleanSymbol(demoSymbol) || "AAPL"
+      var cleanDemo = Model.cleanSymbol(demoSymbol) || (Model.DEFAULT_SYMBOLS.length > 0 ? Model.DEFAULT_SYMBOLS[0].symbol : "")
       return {
         symbol: cleanDemo,
         name: Model.nameFor(cleanDemo, ""),
@@ -96,7 +96,7 @@ BarWidget {
     for (var i = 0; i < symbols.length; i++) {
       if (symbols[i].symbol === activeSymbol) return symbols[i]
     }
-    return symbols.length > 0 ? symbols[0] : { symbol: "^GSPC", name: "S&P 500", shortLabel: "SPX" }
+    return symbols.length > 0 ? symbols[0] : (Model.DEFAULT_SYMBOLS.length > 0 ? Model.DEFAULT_SYMBOLS[0] : { symbol: "", name: "", shortLabel: "", pinned: false })
   }
 
   readonly property var activeQuote: {
@@ -134,7 +134,11 @@ BarWidget {
   }
 
   readonly property string tooltipString: {
-    var base = activeItem ? (activeItem.name + " (" + activeItem.symbol + ")") : strings.t("title")
+    var base = activeItem
+      ? (activeItem.name && activeItem.name !== activeItem.symbol
+          ? (activeItem.name + " (" + activeItem.symbol + ")")
+          : activeItem.symbol)
+      : strings.t("title")
     var safeBase = Model.neutralizeMarkup(base, 60)
     return Model.neutralizeMarkup(strings.t("tooltip.hint").arg(safeBase), 140)
   }
@@ -369,6 +373,11 @@ BarWidget {
           for (var existing in root.quotes) merged[existing] = root.quotes[existing]
           for (var k in parsed) merged[k] = parsed[k]
           root.quotes = merged
+          var metaMerge = Model.mergeSymbolMetadata(root.symbols, parsed)
+          if (metaMerge.changed) {
+            root.symbols = metaMerge.symbols
+            if (root.demoSymbol === "" && isNaN(root.demoPrice)) root.saveState()
+          }
           root.fetchFailed = false
           root.loading = false
           root.lastFetchMs = Date.now()
