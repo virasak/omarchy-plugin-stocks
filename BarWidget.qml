@@ -613,7 +613,7 @@ BarWidget {
       Flickable {
         id: watchlistFlick
         width: parent.width
-        height: Math.min(watchlistCol.implicitHeight, Style.space(296))
+        height: Math.min(watchlistCol.implicitHeight, Style.space(36) * 8 + Style.space(4) * 7)
         contentWidth: width
         contentHeight: watchlistCol.implicitHeight
         clip: true
