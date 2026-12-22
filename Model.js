@@ -2,35 +2,16 @@ var MAX_SYMBOLS = 15
 var MAX_POINTS = 120
 var MAX_RESPONSE_LENGTH = 262144
 
-var DEFAULT_SYMBOLS = [
-  { symbol: "NVDA", name: "NVIDIA", shortLabel: "NVDA", pinned: true },
-  { symbol: "ANT", name: "Anthropic", shortLabel: "ANT", pinned: true },
-  { symbol: "^GSPC", name: "S&P 500", shortLabel: "SPX", pinned: false },
-  { symbol: "^IXIC", name: "Nasdaq", shortLabel: "NDX", pinned: false },
-  { symbol: "AAPL", name: "Apple", shortLabel: "AAPL", pinned: false },
-  { symbol: "MSFT", name: "Microsoft", shortLabel: "MSFT", pinned: false },
-  { symbol: "GOOGL", name: "Alphabet", shortLabel: "GOOGL", pinned: false },
-  { symbol: "TSLA", name: "Tesla", shortLabel: "TSLA", pinned: false }
+var DEFAULT_WATCHLIST = [
+  { symbol: "NVDA", pinned: true },
+  { symbol: "ANT", pinned: true },
+  { symbol: "^GSPC", pinned: false },
+  { symbol: "^IXIC", pinned: false },
+  { symbol: "AAPL", pinned: false },
+  { symbol: "MSFT", pinned: false },
+  { symbol: "GOOGL", pinned: false },
+  { symbol: "TSLA", pinned: false }
 ]
-
-var KNOWN_META = {
-  "^GSPC": { name: "S&P 500", shortLabel: "SPX" },
-  "^IXIC": { name: "Nasdaq Composite", shortLabel: "NDX" },
-  "^DJI":  { name: "Dow Jones", shortLabel: "DJI" },
-  "^RUT":  { name: "Russell 2000", shortLabel: "RUT" },
-  "^VIX":  { name: "Cboe Volatility", shortLabel: "VIX" },
-  "NVDA":  { name: "NVIDIA Corp.", shortLabel: "NVDA" },
-  "ANT":   { name: "Anthropic, PBC", shortLabel: "ANT" },
-  "AAPL":  { name: "Apple Inc.", shortLabel: "AAPL" },
-  "MSFT":  { name: "Microsoft Corp.", shortLabel: "MSFT" },
-  "GOOGL": { name: "Alphabet Inc.", shortLabel: "GOOGL" },
-  "AMZN":  { name: "Amazon.com Inc.", shortLabel: "AMZN" },
-  "META":  { name: "Meta Platforms", shortLabel: "META" },
-  "TSLA":  { name: "Tesla Inc.", shortLabel: "TSLA" },
-  "AMD":   { name: "Advanced Micro Devices", shortLabel: "AMD" },
-  "SPY":   { name: "SPDR S&P 500 ETF", shortLabel: "SPY" },
-  "QQQ":   { name: "Invesco QQQ Trust", shortLabel: "QQQ" }
-}
 
 // Neutralize any HTML/rich-text markup characters before passing strings to
 // shared components (such as tooltips or buttons) whose internal Text may
@@ -51,6 +32,11 @@ function cleanSymbol(raw) {
   return s
 }
 
+function cleanCurrency(raw) {
+  var c = String(raw || "").replace(/^\s+|\s+$/g, "").toUpperCase()
+  return /^[A-Z]{3,5}$/.test(c) ? c : ""
+}
+
 function shortLabelFor(symbol, customShort) {
   var sym = cleanSymbol(symbol)
   if (!sym) return ""
@@ -58,8 +44,7 @@ function shortLabelFor(symbol, customShort) {
     var cleanCustom = neutralizeMarkup(customShort, 10)
     if (cleanCustom) return cleanCustom
   }
-  if (KNOWN_META[sym] && KNOWN_META[sym].shortLabel) return KNOWN_META[sym].shortLabel
-  return sym.replace(/^\^/, "")
+  return neutralizeMarkup(sym.replace(/^\^/, ""), 10)
 }
 
 function nameFor(symbol, customName) {
@@ -69,7 +54,6 @@ function nameFor(symbol, customName) {
     var cleanCustom = neutralizeMarkup(customName, 40)
     if (cleanCustom) return cleanCustom
   }
-  if (KNOWN_META[sym] && KNOWN_META[sym].name) return KNOWN_META[sym].name
   return sym
 }
 
@@ -79,17 +63,21 @@ function isList(val) {
 
 function copyDefaultSymbols() {
   var out = []
-  for (var i = 0; i < DEFAULT_SYMBOLS.length; i++) {
-    var d = DEFAULT_SYMBOLS[i]
+  for (var i = 0; i < DEFAULT_WATCHLIST.length; i++) {
+    var d = DEFAULT_WATCHLIST[i]
+    var sym = cleanSymbol(d && d.symbol)
+    if (!sym) continue
     out.push({
-      symbol: d.symbol,
-      name: d.name,
-      shortLabel: d.shortLabel,
+      symbol: sym,
+      name: nameFor(sym, ""),
+      shortLabel: shortLabelFor(sym, ""),
       pinned: d.pinned === true
     })
   }
   return out
 }
+
+var DEFAULT_SYMBOLS = copyDefaultSymbols()
 
 function normalizeSymbolList(list) {
   if (!isList(list) || list.length === 0) return copyDefaultSymbols()
@@ -121,10 +109,39 @@ function normalizeSymbolList(list) {
   return out.length > 0 ? out : copyDefaultSymbols()
 }
 
+function mergeSymbolMetadata(list, quotes) {
+  var current = normalizeSymbolList(list)
+  if (!quotes || typeof quotes !== "object") {
+    return { symbols: current, changed: false }
+  }
+  var changed = false
+  var out = []
+  for (var i = 0; i < current.length; i++) {
+    var item = current[i]
+    var quote = quotes[item.symbol]
+    var nextName = item.name
+    if (quote && typeof quote === "object" && quote.name) {
+      var fetchedName = neutralizeMarkup(quote.name, 40)
+      if (fetchedName && fetchedName !== item.name && (!item.name || item.name === item.symbol || item.name === item.shortLabel)) {
+        nextName = fetchedName
+        changed = true
+      }
+    }
+    out.push({
+      symbol: item.symbol,
+      name: nextName,
+      shortLabel: item.shortLabel,
+      pinned: item.pinned
+    })
+  }
+  return { symbols: changed ? out : current, changed: changed }
+}
+
 function parseStateFile(raw) {
+  var defaultSymbols = copyDefaultSymbols()
   var fallback = {
-    symbols: copyDefaultSymbols(),
-    activeSymbol: "NVDA",
+    symbols: defaultSymbols,
+    activeSymbol: defaultSymbols.length > 0 ? defaultSymbols[0].symbol : "",
     range: "1d",
     barMode: "full"
   }
@@ -223,7 +240,7 @@ function sparkUrl(symbols, range, host) {
   var r = (range === "5d" || range === "1mo") ? range : "1d"
   var interval = r === "1d" ? "5m" : (r === "5d" ? "15m" : "1d")
   var apiHost = (host === "query2.finance.yahoo.com") ? host : "query1.finance.yahoo.com"
-  return "https://" + apiHost + "/v8/finance/spark?symbols="
+  return "https://" + apiHost + "/v7/finance/spark?symbols="
     + clean.join(",")
     + "&range=" + r
     + "&interval=" + interval
@@ -256,6 +273,56 @@ function downsamplePoints(arr, maxCount) {
   return out
 }
 
+function buildQuoteEntry(sym, rawCloses, chartPrev, prevClose, fallbackPrice, meta) {
+  var closes = isList(rawCloses) ? rawCloses : []
+  var validCloses = []
+  var high = -Infinity
+  var low = Infinity
+  for (var j = 0; j < closes.length; j++) {
+    var v = Number(closes[j])
+    if (isFinite(v) && v > 0) {
+      validCloses.push(v)
+      if (v > high) high = v
+      if (v < low) low = v
+    }
+  }
+  if (validCloses.length === 0) {
+    var fb = Number(fallbackPrice)
+    if (isFinite(fb) && fb > 0) {
+      validCloses.push(fb)
+      high = fb
+      low = fb
+    } else {
+      return null
+    }
+  }
+
+  var price = validCloses[validCloses.length - 1]
+  var prev = Number(chartPrev)
+  if (!isFinite(prev) || prev <= 0) prev = Number(prevClose)
+  if (!isFinite(prev) || prev <= 0) prev = validCloses[0]
+
+  var change = price - prev
+  var changePercent = prev > 0 ? (change / prev) * 100 : 0
+  var m = (meta && typeof meta === "object") ? meta : {}
+
+  return {
+    symbol: sym,
+    price: price,
+    previousClose: prev,
+    change: change,
+    changePercent: changePercent,
+    high: isFinite(high) ? high : price,
+    low: isFinite(low) ? low : price,
+    points: downsamplePoints(validCloses, MAX_POINTS),
+    up: change >= 0,
+    name: neutralizeMarkup(m.longName || m.shortName || "", 40),
+    currency: cleanCurrency(m.currency),
+    exchange: neutralizeMarkup(m.exchangeName || m.fullExchangeName || "", 20),
+    instrumentType: neutralizeMarkup(m.instrumentType || "", 20)
+  }
+}
+
 function parseSparkResponse(raw) {
   try {
     var text = String(raw || "").replace(/^\s+|\s+$/g, "")
@@ -264,47 +331,42 @@ function parseSparkResponse(raw) {
     if (!data || typeof data !== "object") return null
 
     var out = {}
-    var keys = Object.keys(data)
-    for (var i = 0; i < keys.length && i < MAX_SYMBOLS; i++) {
-      var sym = cleanSymbol(keys[i])
-      var entry = data[keys[i]]
-      if (!sym || !entry || typeof entry !== "object") continue
-
-      var rawCloses = isList(entry.close) ? entry.close : []
-      var validCloses = []
-      var high = -Infinity
-      var low = Infinity
-      for (var j = 0; j < rawCloses.length; j++) {
-        var v = Number(rawCloses[j])
-        if (isFinite(v) && v > 0) {
-          validCloses.push(v)
-          if (v > high) high = v
-          if (v < low) low = v
+    var count = 0
+    if (data.spark && isList(data.spark.result)) {
+      var results = data.spark.result
+      for (var i = 0; i < results.length && count < MAX_SYMBOLS; i++) {
+        var item = results[i]
+        if (!item || typeof item !== "object") continue
+        var resp = isList(item.response) && item.response.length > 0 ? item.response[0] : null
+        var meta = resp && resp.meta && typeof resp.meta === "object" ? resp.meta : {}
+        var sym = cleanSymbol(item.symbol || meta.symbol)
+        if (!sym) continue
+        var rawCloses = (resp && resp.indicators && isList(resp.indicators.quote)
+          && resp.indicators.quote.length > 0 && resp.indicators.quote[0]
+          && isList(resp.indicators.quote[0].close))
+          ? resp.indicators.quote[0].close
+          : []
+        var q = buildQuoteEntry(sym, rawCloses, meta.chartPreviousClose, meta.previousClose, meta.regularMarketPrice, meta)
+        if (q) {
+          if (!out[sym]) count++
+          out[sym] = q
         }
       }
-      if (validCloses.length === 0) continue
+      return count > 0 ? out : null
+    }
 
-      var price = validCloses[validCloses.length - 1]
-      var prev = Number(entry.chartPreviousClose)
-      if (!isFinite(prev) || prev <= 0) prev = Number(entry.previousClose)
-      if (!isFinite(prev) || prev <= 0) prev = validCloses[0]
-
-      var change = price - prev
-      var changePercent = prev > 0 ? (change / prev) * 100 : 0
-
-      out[sym] = {
-        symbol: sym,
-        price: price,
-        previousClose: prev,
-        change: change,
-        changePercent: changePercent,
-        high: isFinite(high) ? high : price,
-        low: isFinite(low) ? low : price,
-        points: downsamplePoints(validCloses, MAX_POINTS),
-        up: change >= 0
+    var keys = Object.keys(data)
+    for (var k = 0; k < keys.length && count < MAX_SYMBOLS; k++) {
+      var flatSym = cleanSymbol(keys[k])
+      var entry = data[keys[k]]
+      if (!flatSym || !entry || typeof entry !== "object") continue
+      var flatQ = buildQuoteEntry(flatSym, entry.close, entry.chartPreviousClose, entry.previousClose, entry.fulldayPrice, entry)
+      if (flatQ) {
+        if (!out[flatSym]) count++
+        out[flatSym] = flatQ
       }
     }
-    return Object.keys(out).length > 0 ? out : null
+    return count > 0 ? out : null
   } catch (e) {
     return null
   }
@@ -334,7 +396,7 @@ function parseSearchResults(raw, existingSymbols) {
       if (!sym || existingMap[sym]) continue
       var qType = String(q.quoteType || "").toUpperCase()
       if (qType && qType !== "EQUITY" && qType !== "ETF" && qType !== "INDEX") continue
-      var name = neutralizeMarkup(q.shortname || q.longname || sym, 40)
+      var name = neutralizeMarkup(q.longname || q.shortname || sym, 40)
       var exch = neutralizeMarkup(q.exchDisp || q.exchange || "", 20)
       out.push({
         symbol: sym,
@@ -464,11 +526,13 @@ function barLabelForPinned(symbols, activeItem, quotes, barMode, vertical, fmt) 
 if (typeof module !== "undefined") {
   module.exports = {
     DEFAULT_SYMBOLS: DEFAULT_SYMBOLS,
+    copyDefaultSymbols: copyDefaultSymbols,
     neutralizeMarkup: neutralizeMarkup,
     cleanSymbol: cleanSymbol,
     shortLabelFor: shortLabelFor,
     nameFor: nameFor,
     normalizeSymbolList: normalizeSymbolList,
+    mergeSymbolMetadata: mergeSymbolMetadata,
     parseStateFile: parseStateFile,
     addSymbolToList: addSymbolToList,
     togglePinInList: togglePinInList,
