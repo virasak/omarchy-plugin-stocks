@@ -13,8 +13,8 @@ BarWidget {
   implicitHeight: button.implicitHeight
 
   property bool popupOpen: false
-  property var symbols: Model.normalizeSymbolList([])
-  property string activeSymbol: Model.DEFAULT_SYMBOLS[0].symbol
+  property var symbols: Model.copyDefaultSymbols()
+  property string activeSymbol: Model.DEFAULT_SYMBOLS.length > 0 ? Model.DEFAULT_SYMBOLS[0].symbol : ""
   property string range: "1d"
   property string barMode: "full"
   property var quotes: ({})
@@ -95,7 +95,7 @@ BarWidget {
 
   readonly property var activeItem: {
     if (demoSymbol !== "") {
-      const cleanDemo = Model.cleanSymbol(demoSymbol) || "AAPL"
+      const cleanDemo = Model.cleanSymbol(demoSymbol) || (Model.DEFAULT_SYMBOLS.length > 0 ? Model.DEFAULT_SYMBOLS[0].symbol : "")
       return {
         symbol: cleanDemo,
         name: Model.nameFor(cleanDemo, ""),
@@ -105,7 +105,7 @@ BarWidget {
     for (let i = 0; i < symbols.length; i++) {
       if (symbols[i].symbol === activeSymbol) return symbols[i]
     }
-    return symbols.length > 0 ? symbols[0] : Model.DEFAULT_SYMBOLS[0]
+    return symbols.length > 0 ? symbols[0] : (Model.DEFAULT_SYMBOLS.length > 0 ? Model.DEFAULT_SYMBOLS[0] : { symbol: "", name: "", shortLabel: "", pinned: false })
   }
 
   readonly property var activeQuote: {
@@ -347,6 +347,11 @@ BarWidget {
           for (const existing in root.quotes) merged[existing] = root.quotes[existing]
           for (const k in parsed) merged[k] = parsed[k]
           root.quotes = merged
+          const metaMerge = Model.mergeSymbolMetadata(root.symbols, parsed)
+          if (metaMerge.changed) {
+            root.symbols = metaMerge.symbols
+            if (!root.isDemoMode) root.saveState()
+          }
           root.fetchFailed = false
           root.loading = false
           root.lastFetchMs = Date.now()

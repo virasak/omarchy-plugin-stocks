@@ -61,7 +61,7 @@ rm -f ~/.local/state/omarchy/settings/stocks.json
 - `curl` fetches quotes and search results over HTTPS with `--proto '=https'`, `--proto-redir '=https'`, connect/max timeouts, and response-size limits.
 - A Nerd Font (for example `JetBrainsMono Nerd Font`) renders bar and action icons.
 - **Network endpoints** queried by the plugin:
-  - `https://query1.finance.yahoo.com/v8/finance/spark` (fallback `query2.finance.yahoo.com`)
+  - `https://query1.finance.yahoo.com/v7/finance/spark` (fallback `query2.finance.yahoo.com`) returns quotes, sparklines, and symbol metadata in one request
   - `https://query2.finance.yahoo.com/v1/finance/search` (only while typing in the add-ticker search box)
   - `https://finance.yahoo.com/chart/<ticker>` (opened in your default browser when clicking a row's chart button)
 - Local watchlist state is stored atomically in `~/.local/state/omarchy/settings/stocks.json` and does not overwrite Omarchy configuration files.

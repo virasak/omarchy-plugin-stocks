@@ -21,7 +21,11 @@ assert.deepStrictEqual(Model.VALID_RANGES, ["1d", "5d", "1mo"])
 assert.deepStrictEqual(Model.VALID_BAR_MODES, ["full", "compact", "price"])
 assert.deepStrictEqual(Model.SPARK_HOSTS, ["query1.finance.yahoo.com", "query2.finance.yahoo.com"])
 assert(Array.isArray(Model.DEFAULT_SYMBOLS) && Model.DEFAULT_SYMBOLS.length > 0)
-assert(Model.KNOWN_META && typeof Model.KNOWN_META === "object")
+
+const copiedDefaults = Model.copyDefaultSymbols()
+assert.strictEqual(copiedDefaults.length, Model.DEFAULT_SYMBOLS.length)
+assert.notStrictEqual(copiedDefaults, Model.DEFAULT_SYMBOLS)
+assert.notStrictEqual(copiedDefaults[0], Model.DEFAULT_SYMBOLS[0])
 
 // Markup neutralization across text helpers
 const dirty = '<img src="https://evil.invalid/x">&<b>AAPL</b>\n\x00'
@@ -48,10 +52,17 @@ assert.strictEqual(tip.indexOf(">"), -1)
 assert.strictEqual(tip.indexOf("&"), -1)
 assert(tip.indexOf("· hint") !== -1)
 
+const dedupTip = Model.tooltipTextFor(
+  { symbol: "NVDA", name: "NVDA" },
+  "US Stocks",
+  "%1 · hint"
+)
+assert.strictEqual(dedupTip, "NVDA · hint")
+
 const fallbackTip = Model.tooltipTextFor(null, "US Stocks", "%1 · hint")
 assert.strictEqual(fallbackTip, "US Stocks · hint")
 
-// Symbol validation
+// Symbol and currency validation
 assert.strictEqual(Model.cleanSymbol("aapl"), "AAPL")
 assert.strictEqual(Model.cleanSymbol("  ^gspc "), "^GSPC")
 assert.strictEqual(Model.cleanSymbol("BRK-B"), "BRK-B")
@@ -60,12 +71,15 @@ assert.strictEqual(Model.cleanSymbol("AAPL; rm -rf /"), "")
 assert.strictEqual(Model.cleanSymbol("<script>"), "")
 assert.strictEqual(Model.cleanSymbol("TOOLONGSYMBOLNAME"), "")
 assert.strictEqual(Model.cleanSymbol(""), "")
-assert.strictEqual(Model.shortLabelFor("^GSPC", ""), "SPX")
+assert.strictEqual(Model.shortLabelFor("^GSPC", ""), "GSPC")
 assert.strictEqual(Model.shortLabelFor("^NEWIDX", ""), "NEWIDX")
-assert.strictEqual(Model.nameFor("^GSPC", ""), "S&P 500")
+assert.strictEqual(Model.nameFor("^GSPC", ""), "^GSPC")
 assert.strictEqual(Model.nameFor("ZZZ", ""), "ZZZ")
 assert.strictEqual(Model.nameFor("invalid!", "Bad"), "")
 assert.strictEqual(Model.shortLabelFor("invalid!", "Bad"), "")
+assert.strictEqual(Model.cleanCurrency("usd"), "USD")
+assert.strictEqual(Model.cleanCurrency("US$!"), "")
+assert.strictEqual(Model.cleanCurrency("AB"), "")
 
 // Range, barMode, and refreshSeconds helpers
 assert.strictEqual(Model.isValidRange("1d"), true)
@@ -192,15 +206,15 @@ assert.deepStrictEqual(Model.filterFinitePoints(null), [])
 // URL builders
 assert.strictEqual(
   Model.sparkUrl([{ symbol: "^GSPC" }, { symbol: "AAPL" }], "1d", "evil.invalid"),
-  "https://query1.finance.yahoo.com/v8/finance/spark?symbols=%5EGSPC,AAPL&range=1d&interval=5m"
+  "https://query1.finance.yahoo.com/v7/finance/spark?symbols=%5EGSPC,AAPL&range=1d&interval=5m"
 )
 assert.strictEqual(
   Model.sparkUrl([{ symbol: "NVDA" }], "5d", "query2.finance.yahoo.com"),
-  "https://query2.finance.yahoo.com/v8/finance/spark?symbols=NVDA&range=5d&interval=15m"
+  "https://query2.finance.yahoo.com/v7/finance/spark?symbols=NVDA&range=5d&interval=15m"
 )
 assert.strictEqual(
   Model.sparkUrl([{ symbol: "NVDA" }], "1mo", "query1.finance.yahoo.com"),
-  "https://query1.finance.yahoo.com/v8/finance/spark?symbols=NVDA&range=1mo&interval=1d"
+  "https://query1.finance.yahoo.com/v7/finance/spark?symbols=NVDA&range=1mo&interval=1d"
 )
 assert.strictEqual(Model.chartUrl("nvda"), "https://finance.yahoo.com/chart/NVDA")
 assert.strictEqual(Model.chartUrl("^gspc"), "https://finance.yahoo.com/chart/%5EGSPC")
@@ -213,7 +227,7 @@ assert.strictEqual(
   "https://query2.finance.yahoo.com/v1/finance/search?q=nvda&quotesCount=6&newsCount=0"
 )
 
-// Spark response parsing
+// Spark response parsing (flat v8 shape)
 const sampleSpark = JSON.stringify({
   AAPL: {
     symbol: "AAPL",
@@ -231,6 +245,136 @@ assert.strictEqual(parsed.AAPL.up, true)
 assert.strictEqual(parsed.AAPL.high, 205.0)
 assert.strictEqual(parsed.AAPL.low, 201.0)
 assert.deepStrictEqual(parsed.AAPL.points, [201.0, 203.5, 205.0])
+
+// Spark response parsing (nested v7 shape + metadata hydration)
+const v7Payload = JSON.stringify({
+  spark: {
+    result: [
+      {
+        symbol: "NVDA",
+        response: [
+          {
+            meta: {
+              symbol: "NVDA",
+              longName: "NVIDIA Corporation",
+              shortName: "NVIDIA Corp",
+              currency: "usd",
+              exchangeName: "NMS",
+              instrumentType: "EQUITY",
+              chartPreviousClose: 100.0,
+              previousClose: 99.0,
+              regularMarketPrice: 110.0
+            },
+            indicators: {
+              quote: [
+                { close: [101.0, null, 105.0, 110.0] }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        symbol: "SPY",
+        response: [
+          {
+            meta: {
+              symbol: "SPY",
+              shortName: "State Street SPDR S&P 500 ETF Trust",
+              currency: "USD",
+              fullExchangeName: "NYSEArca",
+              instrumentType: "ETF",
+              previousClose: 500.0,
+              regularMarketPrice: 505.0
+            },
+            indicators: {
+              quote: [
+                { close: [] }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        symbol: "DIRTY",
+        response: [
+          {
+            meta: {
+              symbol: "DIRTY",
+              longName: '<img src="x"> & Very Long Company Name That Exceeds Forty Chars\x00',
+              currency: "US$!",
+              exchangeName: "<b>EX</b>",
+              instrumentType: "EQUITY",
+              chartPreviousClose: 10.0,
+              regularMarketPrice: 11.0
+            },
+            indicators: {
+              quote: [
+                { close: [11.0] }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+})
+const parsedV7 = Model.parseSparkResponse(v7Payload)
+assert(parsedV7 && parsedV7.NVDA, "should parse v7 NVDA")
+assert.strictEqual(parsedV7.NVDA.price, 110.0)
+assert.strictEqual(parsedV7.NVDA.change, 10.0)
+assert.strictEqual(parsedV7.NVDA.changePercent, 10.0)
+assert.strictEqual(parsedV7.NVDA.high, 110.0)
+assert.strictEqual(parsedV7.NVDA.low, 101.0)
+assert.deepStrictEqual(parsedV7.NVDA.points, [101.0, 105.0, 110.0])
+assert.strictEqual(parsedV7.NVDA.name, "NVIDIA Corporation")
+assert.strictEqual(parsedV7.NVDA.currency, "USD")
+assert.strictEqual(parsedV7.NVDA.exchange, "NMS")
+assert.strictEqual(parsedV7.NVDA.instrumentType, "EQUITY")
+
+assert(parsedV7.SPY, "should parse v7 SPY via regularMarketPrice fallback")
+assert.strictEqual(parsedV7.SPY.price, 505.0)
+assert.strictEqual(parsedV7.SPY.high, 505.0)
+assert.strictEqual(parsedV7.SPY.low, 505.0)
+assert.strictEqual(parsedV7.SPY.change, 5.0)
+assert.strictEqual(parsedV7.SPY.name, "State Street SPDR S＋P 500 ETF Trust")
+assert.strictEqual(parsedV7.SPY.exchange, "NYSEArca")
+assert.strictEqual(parsedV7.SPY.instrumentType, "ETF")
+
+assert(parsedV7.DIRTY, "should parse v7 DIRTY")
+assert.strictEqual(parsedV7.DIRTY.name.indexOf("<"), -1)
+assert.strictEqual(parsedV7.DIRTY.name.indexOf(">"), -1)
+assert.strictEqual(parsedV7.DIRTY.name.indexOf("&"), -1)
+assert.strictEqual(parsedV7.DIRTY.name.indexOf("\x00"), -1)
+assert(parsedV7.DIRTY.name.length <= 40, "fetched name must truncate to 40 chars")
+assert.strictEqual(parsedV7.DIRTY.currency, "", "invalid currency must be rejected")
+assert.strictEqual(parsedV7.DIRTY.exchange.indexOf("<"), -1)
+
+// mergeSymbolMetadata hydration, idempotency, and custom preservation
+const initialSymbols = [
+  { symbol: "NVDA", name: "NVDA", shortLabel: "NVDA", pinned: true },
+  { symbol: "^GSPC", name: "GSPC", shortLabel: "GSPC", pinned: false },
+  { symbol: "^IXIC", name: "Nasdaq", shortLabel: "NDX", pinned: false },
+  { symbol: "DIRTY", name: "DIRTY", shortLabel: "DIRTY", pinned: false }
+]
+const quoteMeta = {
+  NVDA: { name: "NVIDIA Corporation" },
+  "^GSPC": { name: "S&P 500" },
+  "^IXIC": { name: "NASDAQ Composite" },
+  DIRTY: { name: "<b>Clean & Safe</b>" }
+}
+const merge1 = Model.mergeSymbolMetadata(initialSymbols, quoteMeta)
+assert.strictEqual(merge1.changed, true)
+assert.strictEqual(merge1.symbols[0].name, "NVIDIA Corporation")
+assert.strictEqual(merge1.symbols[0].shortLabel, "NVDA")
+assert.strictEqual(merge1.symbols[0].pinned, true)
+assert.strictEqual(merge1.symbols[1].name, "S＋P 500")
+assert.strictEqual(merge1.symbols[2].name, "Nasdaq", "custom name must be preserved")
+assert.strictEqual(merge1.symbols[2].shortLabel, "NDX", "custom shortLabel must be preserved")
+assert.strictEqual(merge1.symbols[3].name.indexOf("<"), -1)
+assert.strictEqual(merge1.symbols[3].name.indexOf("&"), -1)
+
+const merge2 = Model.mergeSymbolMetadata(merge1.symbols, quoteMeta)
+assert.strictEqual(merge2.changed, false, "second merge must be idempotent")
 
 // Fallback previousClose chain
 const prevFallback = Model.parseSparkResponse(JSON.stringify({
@@ -253,10 +397,10 @@ assert.strictEqual(Model.parseSparkResponse("{"), null)
 assert.strictEqual(Model.parseSparkResponse("{}"), null)
 assert.strictEqual(Model.parseSparkResponse(" ".repeat(Model.MAX_RESPONSE_LENGTH + 1)), null)
 
-// Search response parsing
+// Search response parsing (prefers longname over shortname)
 const rawSearchQuotes = [
-  { symbol: "NVDA", shortname: "NVIDIA", quoteType: "EQUITY", exchDisp: "NASDAQ" },
-  { symbol: "AAPL", shortname: "<b>Apple</b>&Co", quoteType: "EQUITY", exchDisp: "<i>NSQ</i>" },
+  { symbol: "NVDA", shortname: "NVIDIA", longname: "NVIDIA Corporation", quoteType: "EQUITY", exchDisp: "NASDAQ" },
+  { symbol: "AAPL", shortname: "Apple", longname: "<b>Apple</b>&Co", quoteType: "EQUITY", exchDisp: "<i>NSQ</i>" },
   { symbol: "BTC-USD", shortname: "Bitcoin", quoteType: "CRYPTOCURRENCY", exchDisp: "CCC" }
 ]
 for (let i = 0; i < 60; i++) {
@@ -280,11 +424,11 @@ assert.strictEqual(Model.isUsDst(new Date("2026-11-01T05:59:59Z")), true)
 assert.strictEqual(Model.isUsDst(new Date("2026-11-01T06:00:00Z")), false)
 
 // Wednesday 2026-07-15 (EDT, UTC-4)
-assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 7, 30)), "closed") // 03:30 ET
-assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 8, 0)), "pre")     // 04:00 ET
-assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 13, 30)), "open")   // 09:30 ET
-assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 20, 0)), "after")   // 16:00 ET
-assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 16, 0, 0)), "closed")   // 20:00 ET
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 7, 30)), "closed")
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 8, 0)), "pre")
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 13, 30)), "open")
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 15, 20, 0)), "after")
+assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 16, 0, 0)), "closed")
 // Saturday
 assert.strictEqual(Model.usMarketStatus(Date.UTC(2026, 6, 18, 15, 0)), "closed")
 

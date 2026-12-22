@@ -15,35 +15,16 @@ const VALID_RANGES = ["1d", "5d", "1mo"]
 const VALID_BAR_MODES = ["full", "compact", "price"]
 const SPARK_HOSTS = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
 
-const DEFAULT_SYMBOLS = [
-  { symbol: "NVDA", name: "NVIDIA", shortLabel: "NVDA", pinned: true },
-  { symbol: "ANT", name: "Anthropic", shortLabel: "ANT", pinned: true },
-  { symbol: "^GSPC", name: "S&P 500", shortLabel: "SPX", pinned: false },
-  { symbol: "^IXIC", name: "Nasdaq", shortLabel: "NDX", pinned: false },
-  { symbol: "AAPL", name: "Apple", shortLabel: "AAPL", pinned: false },
-  { symbol: "MSFT", name: "Microsoft", shortLabel: "MSFT", pinned: false },
-  { symbol: "GOOGL", name: "Alphabet", shortLabel: "GOOGL", pinned: false },
-  { symbol: "TSLA", name: "Tesla", shortLabel: "TSLA", pinned: false }
+const DEFAULT_WATCHLIST = [
+  { symbol: "NVDA", pinned: true },
+  { symbol: "ANT", pinned: true },
+  { symbol: "^GSPC", pinned: false },
+  { symbol: "^IXIC", pinned: false },
+  { symbol: "AAPL", pinned: false },
+  { symbol: "MSFT", pinned: false },
+  { symbol: "GOOGL", pinned: false },
+  { symbol: "TSLA", pinned: false }
 ]
-
-const KNOWN_META = {
-  "^GSPC": { name: "S&P 500", shortLabel: "SPX" },
-  "^IXIC": { name: "Nasdaq Composite", shortLabel: "NDX" },
-  "^DJI":  { name: "Dow Jones", shortLabel: "DJI" },
-  "^RUT":  { name: "Russell 2000", shortLabel: "RUT" },
-  "^VIX":  { name: "Cboe Volatility", shortLabel: "VIX" },
-  "NVDA":  { name: "NVIDIA Corp.", shortLabel: "NVDA" },
-  "ANT":   { name: "Anthropic, PBC", shortLabel: "ANT" },
-  "AAPL":  { name: "Apple Inc.", shortLabel: "AAPL" },
-  "MSFT":  { name: "Microsoft Corp.", shortLabel: "MSFT" },
-  "GOOGL": { name: "Alphabet Inc.", shortLabel: "GOOGL" },
-  "AMZN":  { name: "Amazon.com Inc.", shortLabel: "AMZN" },
-  "META":  { name: "Meta Platforms", shortLabel: "META" },
-  "TSLA":  { name: "Tesla Inc.", shortLabel: "TSLA" },
-  "AMD":   { name: "Advanced Micro Devices", shortLabel: "AMD" },
-  "SPY":   { name: "SPDR S&P 500 ETF", shortLabel: "SPY" },
-  "QQQ":   { name: "Invesco QQQ Trust", shortLabel: "QQQ" }
-}
 
 // Neutralize HTML/rich-text markup characters before passing strings to shared
 // components (such as tooltips or buttons) whose internal Text may use AutoText.
@@ -63,6 +44,11 @@ function cleanSymbol(raw) {
   return s
 }
 
+function cleanCurrency(raw) {
+  const c = String(raw || "").replace(/^\s+|\s+$/g, "").toUpperCase()
+  return /^[A-Z]{3,5}$/.test(c) ? c : ""
+}
+
 function shortLabelFor(symbol, customShort) {
   const sym = cleanSymbol(symbol)
   if (!sym) return ""
@@ -70,8 +56,7 @@ function shortLabelFor(symbol, customShort) {
     const cleanCustom = neutralizeMarkup(customShort, 10)
     if (cleanCustom) return cleanCustom
   }
-  if (KNOWN_META[sym] && KNOWN_META[sym].shortLabel) return KNOWN_META[sym].shortLabel
-  return sym.replace(/^\^/, "")
+  return neutralizeMarkup(sym.replace(/^\^/, ""), 10)
 }
 
 function nameFor(symbol, customName) {
@@ -81,7 +66,6 @@ function nameFor(symbol, customName) {
     const cleanCustom = neutralizeMarkup(customName, 40)
     if (cleanCustom) return cleanCustom
   }
-  if (KNOWN_META[sym] && KNOWN_META[sym].name) return KNOWN_META[sym].name
   return sym
 }
 
@@ -113,17 +97,21 @@ function clampRefreshSeconds(value) {
 
 function copyDefaultSymbols() {
   const out = []
-  for (let i = 0; i < DEFAULT_SYMBOLS.length; i++) {
-    const d = DEFAULT_SYMBOLS[i]
+  for (let i = 0; i < DEFAULT_WATCHLIST.length; i++) {
+    const d = DEFAULT_WATCHLIST[i]
+    const sym = cleanSymbol(d && d.symbol)
+    if (!sym) continue
     out.push({
-      symbol: d.symbol,
-      name: d.name,
-      shortLabel: d.shortLabel,
+      symbol: sym,
+      name: nameFor(sym, ""),
+      shortLabel: shortLabelFor(sym, ""),
       pinned: d.pinned === true
     })
   }
   return out
 }
+
+const DEFAULT_SYMBOLS = copyDefaultSymbols()
 
 function normalizeSymbolList(list) {
   if (!isList(list) || list.length === 0) return copyDefaultSymbols()
@@ -153,6 +141,34 @@ function normalizeSymbolList(list) {
     })
   }
   return out.length > 0 ? out : copyDefaultSymbols()
+}
+
+function mergeSymbolMetadata(list, quotes) {
+  const current = normalizeSymbolList(list)
+  if (!quotes || typeof quotes !== "object") {
+    return { symbols: current, changed: false }
+  }
+  let changed = false
+  const out = []
+  for (let i = 0; i < current.length; i++) {
+    const item = current[i]
+    const quote = quotes[item.symbol]
+    let nextName = item.name
+    if (quote && typeof quote === "object" && quote.name) {
+      const fetchedName = neutralizeMarkup(quote.name, 40)
+      if (fetchedName && fetchedName !== item.name && (!item.name || item.name === item.symbol || item.name === item.shortLabel)) {
+        nextName = fetchedName
+        changed = true
+      }
+    }
+    out.push({
+      symbol: item.symbol,
+      name: nextName,
+      shortLabel: item.shortLabel,
+      pinned: item.pinned
+    })
+  }
+  return { symbols: changed ? out : current, changed: changed }
 }
 
 function resolveActiveSymbol(symbols, activeSymbol) {
@@ -185,9 +201,10 @@ function cycleActiveSymbol(symbols, activeSymbol, delta) {
 }
 
 function parseStateFile(raw) {
+  const defaultSymbols = copyDefaultSymbols()
   const fallback = {
-    symbols: copyDefaultSymbols(),
-    activeSymbol: DEFAULT_SYMBOLS[0].symbol,
+    symbols: defaultSymbols,
+    activeSymbol: defaultSymbols.length > 0 ? defaultSymbols[0].symbol : "",
     range: "1d",
     barMode: "full"
   }
@@ -303,7 +320,7 @@ function sparkUrl(symbols, range, host) {
   const r = isValidRange(range) ? range : "1d"
   const interval = r === "1d" ? "5m" : (r === "5d" ? "15m" : "1d")
   const apiHost = SPARK_HOSTS.indexOf(host) !== -1 ? host : SPARK_HOSTS[0]
-  return "https://" + apiHost + "/v8/finance/spark?symbols="
+  return "https://" + apiHost + "/v7/finance/spark?symbols="
     + clean.join(",")
     + "&range=" + r
     + "&interval=" + interval
@@ -347,6 +364,57 @@ function downsamplePoints(arr, maxCount) {
   return out
 }
 
+function buildQuoteEntry(sym, rawCloses, chartPrev, prevClose, fallbackPrice, meta) {
+  const closes = isList(rawCloses) ? rawCloses : []
+  const closeLimit = Math.min(closes.length, MAX_RAW_CLOSES)
+  const validCloses = []
+  let high = -Infinity
+  let low = Infinity
+  for (let j = 0; j < closeLimit; j++) {
+    const v = Number(closes[j])
+    if (isFinite(v) && v > 0) {
+      validCloses.push(v)
+      if (v > high) high = v
+      if (v < low) low = v
+    }
+  }
+  if (validCloses.length === 0) {
+    const fb = Number(fallbackPrice)
+    if (isFinite(fb) && fb > 0) {
+      validCloses.push(fb)
+      high = fb
+      low = fb
+    } else {
+      return null
+    }
+  }
+
+  const price = validCloses[validCloses.length - 1]
+  let prev = Number(chartPrev)
+  if (!isFinite(prev) || prev <= 0) prev = Number(prevClose)
+  if (!isFinite(prev) || prev <= 0) prev = validCloses[0]
+
+  const change = price - prev
+  const changePercent = prev > 0 ? (change / prev) * 100 : 0
+  const m = (meta && typeof meta === "object") ? meta : {}
+
+  return {
+    symbol: sym,
+    price: price,
+    previousClose: prev,
+    change: change,
+    changePercent: changePercent,
+    high: isFinite(high) ? high : price,
+    low: isFinite(low) ? low : price,
+    points: downsamplePoints(validCloses, MAX_POINTS),
+    up: change >= 0,
+    name: neutralizeMarkup(m.longName || m.shortName || "", 40),
+    currency: cleanCurrency(m.currency),
+    exchange: neutralizeMarkup(m.exchangeName || m.fullExchangeName || "", 20),
+    instrumentType: neutralizeMarkup(m.instrumentType || "", 20)
+  }
+}
+
 function parseSparkResponse(raw) {
   try {
     const text = String(raw || "").replace(/^\s+|\s+$/g, "")
@@ -355,51 +423,44 @@ function parseSparkResponse(raw) {
     if (!data || typeof data !== "object") return null
 
     const out = {}
-    let parsedCount = 0
-    const keys = Object.keys(data)
-    const maxScan = Math.min(keys.length, MAX_SYMBOLS * 2)
-    for (let i = 0; i < maxScan && parsedCount < MAX_SYMBOLS; i++) {
-      const sym = cleanSymbol(keys[i])
-      const entry = data[keys[i]]
-      if (!sym || !entry || typeof entry !== "object") continue
-
-      const rawCloses = isList(entry.close) ? entry.close : []
-      const closeLimit = Math.min(rawCloses.length, MAX_RAW_CLOSES)
-      const validCloses = []
-      let high = -Infinity
-      let low = Infinity
-      for (let j = 0; j < closeLimit; j++) {
-        const v = Number(rawCloses[j])
-        if (isFinite(v) && v > 0) {
-          validCloses.push(v)
-          if (v > high) high = v
-          if (v < low) low = v
+    let count = 0
+    if (data.spark && isList(data.spark.result)) {
+      const results = data.spark.result
+      const maxScan = Math.min(results.length, MAX_SYMBOLS * 2)
+      for (let i = 0; i < maxScan && count < MAX_SYMBOLS; i++) {
+        const item = results[i]
+        if (!item || typeof item !== "object") continue
+        const resp = isList(item.response) && item.response.length > 0 ? item.response[0] : null
+        const meta = resp && resp.meta && typeof resp.meta === "object" ? resp.meta : {}
+        const sym = cleanSymbol(item.symbol || meta.symbol)
+        if (!sym) continue
+        const rawCloses = (resp && resp.indicators && isList(resp.indicators.quote)
+          && resp.indicators.quote.length > 0 && resp.indicators.quote[0]
+          && isList(resp.indicators.quote[0].close))
+          ? resp.indicators.quote[0].close
+          : []
+        const q = buildQuoteEntry(sym, rawCloses, meta.chartPreviousClose, meta.previousClose, meta.regularMarketPrice, meta)
+        if (q) {
+          if (!out[sym]) count++
+          out[sym] = q
         }
       }
-      if (validCloses.length === 0) continue
-
-      const price = validCloses[validCloses.length - 1]
-      let prev = Number(entry.chartPreviousClose)
-      if (!isFinite(prev) || prev <= 0) prev = Number(entry.previousClose)
-      if (!isFinite(prev) || prev <= 0) prev = validCloses[0]
-
-      const change = price - prev
-      const changePercent = prev > 0 ? (change / prev) * 100 : 0
-
-      out[sym] = {
-        symbol: sym,
-        price: price,
-        previousClose: prev,
-        change: change,
-        changePercent: changePercent,
-        high: isFinite(high) ? high : price,
-        low: isFinite(low) ? low : price,
-        points: downsamplePoints(validCloses, MAX_POINTS),
-        up: change >= 0
-      }
-      parsedCount++
+      return count > 0 ? out : null
     }
-    return parsedCount > 0 ? out : null
+
+    const keys = Object.keys(data)
+    const maxFlatScan = Math.min(keys.length, MAX_SYMBOLS * 2)
+    for (let k = 0; k < maxFlatScan && count < MAX_SYMBOLS; k++) {
+      const flatSym = cleanSymbol(keys[k])
+      const entry = data[keys[k]]
+      if (!flatSym || !entry || typeof entry !== "object") continue
+      const flatQ = buildQuoteEntry(flatSym, entry.close, entry.chartPreviousClose, entry.previousClose, entry.fulldayPrice, entry)
+      if (flatQ) {
+        if (!out[flatSym]) count++
+        out[flatSym] = flatQ
+      }
+    }
+    return count > 0 ? out : null
   } catch (e) {
     return null
   }
@@ -430,7 +491,7 @@ function parseSearchResults(raw, existingSymbols) {
       if (!sym || existingMap[sym]) continue
       const qType = String(q.quoteType || "").toUpperCase()
       if (qType && qType !== "EQUITY" && qType !== "ETF" && qType !== "INDEX") continue
-      const name = neutralizeMarkup(q.shortname || q.longname || sym, 40)
+      const name = neutralizeMarkup(q.longname || q.shortname || sym, 40)
       const exch = neutralizeMarkup(q.exchDisp || q.exchange || "", 20)
       out.push({
         symbol: sym,
@@ -554,7 +615,11 @@ function barLabelForPinned(symbols, activeItem, quotes, barMode, vertical, fmt) 
 }
 
 function tooltipTextFor(activeItem, titleFallback, hintTemplate) {
-  const base = activeItem ? (activeItem.name + " (" + activeItem.symbol + ")") : String(titleFallback || "")
+  const base = activeItem
+    ? (activeItem.name && activeItem.name !== activeItem.symbol
+        ? (activeItem.name + " (" + activeItem.symbol + ")")
+        : activeItem.symbol)
+    : String(titleFallback || "")
   const safeBase = neutralizeMarkup(base, 60)
   const template = String(hintTemplate || "%1")
   return neutralizeMarkup(template.replace("%1", safeBase), 140)
@@ -577,9 +642,10 @@ if (typeof module !== "undefined") {
     VALID_BAR_MODES: VALID_BAR_MODES,
     SPARK_HOSTS: SPARK_HOSTS,
     DEFAULT_SYMBOLS: DEFAULT_SYMBOLS,
-    KNOWN_META: KNOWN_META,
+    copyDefaultSymbols: copyDefaultSymbols,
     neutralizeMarkup: neutralizeMarkup,
     cleanSymbol: cleanSymbol,
+    cleanCurrency: cleanCurrency,
     shortLabelFor: shortLabelFor,
     nameFor: nameFor,
     isValidRange: isValidRange,
@@ -587,6 +653,7 @@ if (typeof module !== "undefined") {
     nextBarMode: nextBarMode,
     clampRefreshSeconds: clampRefreshSeconds,
     normalizeSymbolList: normalizeSymbolList,
+    mergeSymbolMetadata: mergeSymbolMetadata,
     resolveActiveSymbol: resolveActiveSymbol,
     cycleActiveSymbol: cycleActiveSymbol,
     parseStateFile: parseStateFile,
@@ -602,8 +669,8 @@ if (typeof module !== "undefined") {
     filterFinitePoints: filterFinitePoints,
     parseSparkResponse: parseSparkResponse,
     parseSearchResults: parseSearchResults,
-    isUsDst: isUsDst,
     usMarketStatus: usMarketStatus,
+    isUsDst: isUsDst,
     formatPrice: formatPrice,
     formatSignedPercent: formatSignedPercent,
     formatSignedChange: formatSignedChange,
