@@ -20,7 +20,7 @@ Rectangle {
   property real dragOffsetY: 0
   property real rowPitch: Style.space(40)
   property Item watchlistContainer: null
-  property var strings: null
+  property var translations: null
   property var fmtNum: null
   property color fgColor: Commons.Color.popups.text
   property color dimColor: Util.alpha(Commons.Color.popups.text, 0.72)
@@ -123,9 +123,9 @@ Rectangle {
 
         PanelToolTip {
           visible: pinMouse.containsMouse && root.dragFromIndex < 0
-          text: root.strings
+          text: root.translations
             ? Model.neutralizeMarkup(
-                root.strings.t(root.modelData.pinned ? "action.unpin" : "action.pin").arg(root.displayLabel),
+                root.translations.t(root.modelData.pinned ? "action.unpin" : "action.pin").arg(root.displayLabel),
                 60
               )
             : ""
@@ -176,7 +176,7 @@ Rectangle {
 
         PanelToolTip {
           visible: dragMouse.containsMouse && root.dragFromIndex < 0 && dragMouse.enabled
-          text: root.strings ? root.strings.t("action.reorder") : ""
+          text: root.translations ? root.translations.t("action.reorder") : ""
           fontFamily: root.fontName
         }
       }
@@ -255,8 +255,8 @@ Rectangle {
       Layout.alignment: Qt.AlignVCenter
       iconText: "󰏌"
       fontSize: Style.font.caption
-      tooltipText: root.strings
-        ? Model.neutralizeMarkup(root.strings.t("action.chart").arg(root.displayLabel), 60)
+      tooltipText: root.translations
+        ? Model.neutralizeMarkup(root.translations.t("action.chart").arg(root.displayLabel), 60)
         : ""
       foreground: root.dimColor
       hoverColor: root.fgColor
@@ -270,8 +270,8 @@ Rectangle {
       Layout.alignment: Qt.AlignVCenter
       iconText: "✕"
       fontSize: Style.font.caption
-      tooltipText: root.strings
-        ? Model.neutralizeMarkup(root.strings.t("action.remove").arg(root.displayLabel), 40)
+      tooltipText: root.translations
+        ? Model.neutralizeMarkup(root.translations.t("action.remove").arg(root.displayLabel), 40)
         : ""
       foreground: root.dimColor
       hoverColor: root.downColor

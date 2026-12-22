@@ -12,7 +12,7 @@ Column {
   property bool addingSymbol: false
   property var searchResults: []
   property int searchSelectedIndex: 0
-  property var strings: null
+  property var translations: null
   property color fgColor: Commons.Color.popups.text
   property color dimColor: Util.alpha(Commons.Color.popups.text, 0.72)
   property color faintColor: Util.alpha(Commons.Color.popups.text, 0.48)
@@ -55,7 +55,7 @@ Column {
     width: parent.width
     height: Style.spacing.controlHeight
     visible: !root.editMode
-    text: root.strings ? root.strings.t("edit.enter") : ""
+    text: root.translations ? root.translations.t("edit.enter") : ""
     fontSize: Style.font.bodySmall
     foreground: root.fgColor
     fontFamily: root.fontName
@@ -71,7 +71,7 @@ Column {
     Button {
       width: Math.floor((parent.width - parent.spacing) / 2)
       height: Style.spacing.controlHeight
-      text: root.strings ? root.strings.t("search.add") : ""
+      text: root.translations ? root.translations.t("search.add") : ""
       fontSize: Style.font.bodySmall
       foreground: root.fgColor
       fontFamily: root.fontName
@@ -82,7 +82,7 @@ Column {
     Button {
       width: parent.width - parent.spacing - Math.floor((parent.width - parent.spacing) / 2)
       height: Style.spacing.controlHeight
-      text: root.strings ? root.strings.t("edit.done") : ""
+      text: root.translations ? root.translations.t("edit.done") : ""
       fontSize: Style.font.bodySmall
       foreground: root.fgColor
       fontFamily: root.fontName
@@ -96,7 +96,7 @@ Column {
     visible: root.addingSymbol
     width: parent.width
     trailingPadding: cancelAddBtn.width + Style.space(8)
-    placeholderText: root.strings ? root.strings.t("search.placeholder") : ""
+    placeholderText: root.translations ? root.translations.t("search.placeholder") : ""
     foreground: root.fgColor
     font.family: root.fontName
 
@@ -125,7 +125,7 @@ Column {
       anchors.verticalCenter: parent.verticalCenter
       iconText: "✕"
       fontSize: Style.font.bodySmall
-      tooltipText: root.strings ? root.strings.t("search.cancel") : ""
+      tooltipText: root.translations ? root.translations.t("search.cancel") : ""
       foreground: root.dimColor
       hoverColor: root.fgColor
       fontFamily: root.fontName

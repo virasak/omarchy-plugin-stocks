@@ -12,7 +12,7 @@ BorderSurface {
   property var activeQuote: null
   property bool loading: false
   property bool fetchFailed: false
-  property var strings: null
+  property var translations: null
   property var fmtNum: null
   property color fgColor: Commons.Color.popups.text
   property color dimColor: Util.alpha(Commons.Color.popups.text, 0.72)
@@ -22,10 +22,10 @@ BorderSurface {
   property string fontName: Style.font.family
 
   readonly property string emptyStatusText: {
-    if (!root.strings) return ""
-    if (root.loading) return root.strings.t("empty.loading")
-    if (root.fetchFailed) return root.strings.t("empty.offline")
-    return root.strings.t("empty.loading")
+    if (!root.translations) return ""
+    if (root.loading) return root.translations.t("empty.loading")
+    if (root.fetchFailed) return root.translations.t("empty.offline")
+    return root.translations.t("empty.loading")
   }
 
   implicitHeight: heroInner.implicitHeight + Style.space(20)
@@ -117,7 +117,7 @@ BorderSurface {
       Row {
         spacing: Style.space(4)
         PlainText {
-          text: root.strings ? root.strings.t("stats.high") : ""
+          text: root.translations ? root.translations.t("stats.high") : ""
           color: root.faintColor
           font.family: root.fontName
           font.pixelSize: Style.font.caption
@@ -133,7 +133,7 @@ BorderSurface {
       Row {
         spacing: Style.space(4)
         PlainText {
-          text: root.strings ? root.strings.t("stats.low") : ""
+          text: root.translations ? root.translations.t("stats.low") : ""
           color: root.faintColor
           font.family: root.fontName
           font.pixelSize: Style.font.caption
@@ -149,7 +149,7 @@ BorderSurface {
       Row {
         spacing: Style.space(4)
         PlainText {
-          text: root.strings ? root.strings.t("stats.prev") : ""
+          text: root.translations ? root.translations.t("stats.prev") : ""
           color: root.faintColor
           font.family: root.fontName
           font.pixelSize: Style.font.caption
