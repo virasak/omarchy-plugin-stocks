@@ -14,7 +14,7 @@ Project-local release and live-testing runbook for `virasak.stocks` ("US Stocks"
 
 ## Branching Model
 
-- `main` is the **release branch** and remains GitHub's default branch. `omarchy plugin add` clones the default branch and `omarchy plugin update` runs `git fetch --quiet origin HEAD && git merge --ff-only FETCH_HEAD`, so keeping `main` strictly for released commits ensures standard users only ever receive releases. Never merge unverified feature PRs directly into `main` and never rewrite or force-push `main`.
+- `main` is the **release branch** and remains GitHub's default branch. `omarchy plugin add` clones the default branch and `omarchy plugin update` runs `git fetch --quiet origin HEAD && git merge --ff-only FETCH_HEAD`, so keeping `main` strictly for released commits ensures standard users only ever receive releases. `main` is protected by a GitHub Repository Ruleset requiring a merge-commit PR from `develop` passing the `require-develop-source` check (no deletions, no force-pushes, no direct pushes). Never merge unverified feature PRs directly into `main` and never rewrite or force-push `main`.
 - `develop` is the **integration branch**. Target all feature, bugfix, refactor, and chore PRs at `develop`.
 - `~/.config/omarchy/plugins/virasak.stocks` is the **live installed checkout** tracking `main`, while development often happens in linked git worktrees. Because Git forbids checking out the same branch in two worktrees simultaneously, use detached HEAD when testing `develop` or a feature commit live.
 
@@ -104,6 +104,7 @@ Never modify `~/.local/state/omarchy/settings/stocks.json` during testing.
 
    - `./scripts/check.sh` exited 0.
    EOF
+   gh pr checks <num> --watch
    gh pr merge <num> --merge
    ```
 
