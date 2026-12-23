@@ -2,16 +2,21 @@
 name: release-stocks
 description: >-
   Test a candidate commit live in Omarchy shell and release a new version of
-  virasak.stocks (US Stocks). Use when asked to install a branch/commit to test,
-  bump manifest.json version, merge a release PR, tag vX.Y.Z, publish a GitHub
-  Release, or update the installed plugin back to main.
+  virasak.stocks (US Stocks) through the develop -> main pipeline. Use when
+  asked to install a branch/commit to test, bump manifest.json version, open or
+  merge a release PR from develop to main, tag vX.Y.Z, publish a GitHub Release,
+  or update the installed plugin back to main.
 ---
 
 # release-stocks
 
 Project-local release and live-testing runbook for `virasak.stocks` ("US Stocks"), an Omarchy `bar-widget` plugin.
 
-The live installed checkout is `~/.config/omarchy/plugins/virasak.stocks` (tracking `main`), while feature and release work often happens in linked git worktrees. Because Git forbids checking out the same branch in two worktrees simultaneously, use detached HEAD when testing a worktree branch live.
+## Branching Model
+
+- `main` is the **release branch** and remains GitHub's default branch. `omarchy plugin add` clones the default branch and `omarchy plugin update` runs `git fetch --quiet origin HEAD && git merge --ff-only FETCH_HEAD`, so keeping `main` strictly for released commits ensures standard users only ever receive releases. Never merge unverified feature PRs directly into `main` and never rewrite or force-push `main`.
+- `develop` is the **integration branch**. Target all feature, bugfix, refactor, and chore PRs at `develop`.
+- `~/.config/omarchy/plugins/virasak.stocks` is the **live installed checkout** tracking `main`, while development often happens in linked git worktrees. Because Git forbids checking out the same branch in two worktrees simultaneously, use detached HEAD when testing `develop` or a feature commit live.
 
 ## Pre-Release Live Testing
 
@@ -21,11 +26,14 @@ The live installed checkout is `~/.config/omarchy/plugins/virasak.stocks` (track
    git -C ~/.config/omarchy/plugins/virasak.stocks status --short --untracked-files=all
    ```
 
-2. Check out the candidate commit as a detached HEAD so `main` and the worktree branch remain untouched:
+2. Check out `origin/develop` or a candidate feature commit `<sha>` as a detached HEAD so `main` and any worktree branch remain untouched:
 
    ```bash
-   git -C ~/.config/omarchy/plugins/virasak.stocks checkout --detach <sha>
+   git -C ~/.config/omarchy/plugins/virasak.stocks fetch origin develop
+   git -C ~/.config/omarchy/plugins/virasak.stocks checkout --detach origin/develop
    ```
+
+   Replace `origin/develop` with `<sha>` when testing a specific commit.
 
 3. Validate and reload the running Omarchy shell plugin:
 
@@ -52,45 +60,69 @@ The live installed checkout is `~/.config/omarchy/plugins/virasak.stocks` (track
 
 Never modify `~/.local/state/omarchy/settings/stocks.json` during testing.
 
-## Release Procedure
+## Release Procedure (`develop` -> `main`, `vX.Y.Z`)
 
-1. **Inspect current version, tags, releases, and open PRs**:
+1. **Inspect current version, tags, releases, open PRs, and unreleased commits**:
 
    ```bash
+   git fetch origin main develop
    grep '"version"' manifest.json
    git tag -l --sort=-v:refname
    gh release list
    gh pr list --state open
+   git log --oneline origin/main..origin/develop
    ```
 
-   `manifest.json` (`"version"`) is the only version field in the repository. Confirm the target semver (`MAJOR.MINOR.PATCH`) and whether to bump on the open PR or on `main` if the user has not specified.
+   `manifest.json` (`"version"`) is the only version field in the repository (Omarchy treats it as metadata and strictly validates `schemaVersion == 1`). Confirm the target semver (`MAJOR.MINOR.PATCH`) if the user has not specified.
 
-2. **Bump `manifest.json` and run checks**:
-   - Update `"version": "X.Y.Z"` in `manifest.json`.
+2. **Bump `manifest.json` on `develop` and run checks**:
+   - Update `"version": "X.Y.Z"` in `manifest.json` on `develop` (or on a `release/vX.Y.Z` branch merged into `develop`).
    - Run the full check suite and confirm exit 0:
 
      ```bash
      ./scripts/check.sh
      ```
 
-   - If runtime behavior changed and has not already been verified, also run the relevant isolated scenarios via [verify-stocks](../verify-stocks/SKILL.md) (`.agents/skills/verify-stocks/scripts/verify-stocks.sh drive <scenario>`).
+   - If runtime behavior changed and has not already been verified, also run the relevant isolated scenarios via [verify-stocks](../verify-stocks/SKILL.md) (`.agents/skills/verify-stocks/scripts/verify-stocks.sh drive <scenario>`) and perform a detached-HEAD live check above.
+   - Commit and push the bump to `origin/develop`:
 
-3. **Commit, push, and merge the PR into `main`**:
+     ```bash
+     git add manifest.json
+     git commit -m "Bump version to X.Y.Z"
+     git push origin develop
+     ```
+
+3. **Open and merge the release PR (`develop` -> `main`)**:
 
    ```bash
-   git add manifest.json
-   git commit -m "Bump version to X.Y.Z"
-   git push
+   gh pr create --base main --head develop --title "Release vX.Y.Z" --body-file - <<'EOF'
+   ## Release vX.Y.Z
+
+   - **<Summary> (#<pr>)**: <Concise change description>.
+
+   ## Verification
+
+   - `./scripts/check.sh` exited 0.
+   EOF
    gh pr merge <num> --merge
    ```
 
-   Do not pass `--delete-branch` when the branch is checked out in the current worktree; local branch deletion fails. If `gh pr merge` hits a transient network reset, check server state before retrying:
+   Always use `--merge` (never `--squash` and never `--delete-branch`): `develop` is a permanent branch and preserving merge ancestry prevents drift between `develop` and `main`. If `gh pr merge` hits a transient network reset, check server state before retrying:
 
    ```bash
    gh pr view <num> --json state,mergeCommit,headRefOid
    ```
 
-4. **Update the live plugin checkout back to `main`**:
+4. **Sync `develop` back with `main`'s merge commit**:
+
+   ```bash
+   git fetch origin main develop
+   git push origin origin/main:refs/heads/develop
+   ```
+
+   If `develop` has moved ahead and cannot fast-forward, merge `origin/main` into `develop` instead of force-pushing.
+
+5. **Update the live checkout to `main`, tag `vX.Y.Z`, and publish the GitHub Release**:
 
    ```bash
    git -C ~/.config/omarchy/plugins/virasak.stocks checkout main && \
@@ -98,9 +130,7 @@ Never modify `~/.local/state/omarchy/settings/stocks.json` during testing.
      grep '"version"' ~/.config/omarchy/plugins/virasak.stocks/manifest.json
    ```
 
-   Confirm `"version"` matches `X.Y.Z`. Never leave `~/.config/omarchy/plugins/virasak.stocks` in detached HEAD after a release.
-
-5. **Tag `vX.Y.Z` on `main` and publish the GitHub Release**:
+   Confirm `"version"` matches `X.Y.Z`, then create and push an annotated tag on `main`:
 
    ```bash
    git -C ~/.config/omarchy/plugins/virasak.stocks tag -a vX.Y.Z -m "Release vX.Y.Z" main && \
@@ -142,8 +172,11 @@ Never modify `~/.local/state/omarchy/settings/stocks.json` during testing.
 
 ## Guardrails
 
+- Do not merge non-release PRs directly into `main`; route them through `develop`.
+- Do not force-push or rewrite history on `main` (breaks `omarchy plugin update`'s `git merge --ff-only FETCH_HEAD`).
+- Do not pass `--delete-branch` to `gh pr merge` on `develop` -> `main` release PRs or when a worktree holds the source branch.
+- Do not use `--squash` when merging `develop` -> `main` (preserves branch ancestry).
 - Do not place symlinks inside the plugin repository; `omarchy plugin validate` rejects them outside `.git`.
 - Do not modify `~/.local/state/omarchy/settings/stocks.json`.
 - Do not edit anything under `/usr/share/omarchy/`.
-- Do not pass `--delete-branch` to `gh pr merge` when a worktree holds that branch.
 - Do not leave `~/.config/omarchy/plugins/virasak.stocks` on a detached HEAD after releasing.
