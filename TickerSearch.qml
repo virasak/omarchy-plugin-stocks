@@ -8,18 +8,27 @@ import "Model.js" as Model
 Column {
   id: root
 
-  property var popupState: Model.createPopupState(Model.PopupMode.View)
-  readonly property string mode: popupState ? popupState.mode : Model.PopupMode.View
-  readonly property var searchResults: mode === Model.PopupMode.Add && popupState.context ? popupState.context.searchResults : []
-  readonly property int searchSelectedIndex: mode === Model.PopupMode.Add && popupState.context ? popupState.context.searchSelectedIndex : 0
+  property var popupState: Model.createPopupState()
   property var translations: null
   property color fgColor: Commons.Color.popups.text
   property color dimColor: Util.alpha(Commons.Color.popups.text, 0.72)
   property color faintColor: Util.alpha(Commons.Color.popups.text, 0.48)
   property string fontName: Style.font.family
 
+  readonly property var searchResults: (popupState && popupState.context && popupState.context.searchResults)
+    ? popupState.context.searchResults
+    : []
+  readonly property int searchSelectedIndex: (popupState && popupState.context && typeof popupState.context.searchSelectedIndex === "number")
+    ? popupState.context.searchSelectedIndex
+    : 0
+  readonly property bool canEnterEdit: Model.canDispatch(root.popupState, Model.PopupEvent.EnterEdit)
+  readonly property bool canStartAdd: Model.canDispatch(root.popupState, Model.PopupEvent.StartAdd)
+  readonly property bool canExitEdit: Model.canDispatch(root.popupState, Model.PopupEvent.ExitEdit)
+  readonly property bool canQuerySearch: Model.canDispatch(root.popupState, Model.PopupEvent.SearchQueryChange)
+  readonly property bool canStopAdd: Model.canDispatch(root.popupState, Model.PopupEvent.StopAdd)
+  readonly property bool canSelectResult: Model.canDispatch(root.popupState, Model.PopupEvent.SearchSelect)
+
   signal dispatched(string type, var payload)
-  signal tickerCommitted(string symbol, string name)
 
   function focusInput() {
     Qt.callLater(function() {
@@ -33,14 +42,15 @@ Column {
   }
 
   function commitCurrentInput() {
+    if (!Model.canDispatch(root.popupState, Model.PopupEvent.CommitTicker)) return
     if (root.searchResults.length > 0 && root.searchSelectedIndex >= 0 && root.searchSelectedIndex < root.searchResults.length) {
       const pick = root.searchResults[root.searchSelectedIndex]
-      root.tickerCommitted(pick.symbol, pick.name)
+      root.dispatched(Model.PopupEvent.CommitTicker, { symbol: pick.symbol, name: pick.name })
       return
     }
     const typed = Model.cleanSymbol(searchField.text)
     if (typed) {
-      root.tickerCommitted(typed, "")
+      root.dispatched(Model.PopupEvent.CommitTicker, { symbol: typed, name: "" })
     }
   }
 
@@ -49,7 +59,7 @@ Column {
   Button {
     width: parent.width
     height: Style.spacing.controlHeight
-    visible: root.mode === Model.PopupMode.View
+    visible: root.canEnterEdit
     text: root.translations ? root.translations.t("edit.enter") : ""
     fontSize: Style.font.bodySmall
     foreground: root.fgColor
@@ -61,11 +71,12 @@ Column {
   Row {
     width: parent.width
     spacing: Style.space(6)
-    visible: root.mode === Model.PopupMode.Edit
+    visible: root.canStartAdd || root.canExitEdit
 
     Button {
       width: Math.floor((parent.width - parent.spacing) / 2)
       height: Style.spacing.controlHeight
+      visible: root.canStartAdd
       text: root.translations ? root.translations.t("search.add") : ""
       fontSize: Style.font.bodySmall
       foreground: root.fgColor
@@ -77,6 +88,7 @@ Column {
     Button {
       width: parent.width - parent.spacing - Math.floor((parent.width - parent.spacing) / 2)
       height: Style.spacing.controlHeight
+      visible: root.canExitEdit
       text: root.translations ? root.translations.t("edit.done") : ""
       fontSize: Style.font.bodySmall
       foreground: root.fgColor
@@ -88,7 +100,7 @@ Column {
 
   TextField {
     id: searchField
-    visible: root.mode === Model.PopupMode.Add
+    visible: root.canQuerySearch
     width: parent.width
     trailingPadding: cancelAddBtn.width + Style.space(8)
     placeholderText: root.translations ? root.translations.t("search.placeholder") : ""
@@ -96,17 +108,28 @@ Column {
     font.family: root.fontName
 
     onTextChanged: {
-      if (root.mode === Model.PopupMode.Add) root.dispatched(Model.PopupEvent.SearchQueryChange, { query: text })
+      if (root.canQuerySearch) {
+        root.dispatched(Model.PopupEvent.SearchQueryChange, { query: text })
+      }
     }
 
     Keys.onEscapePressed: root.dispatched(Model.PopupEvent.StopAdd, null)
     Keys.onReturnPressed: root.commitCurrentInput()
     Keys.onEnterPressed: root.commitCurrentInput()
-    Keys.onDownPressed: root.dispatched(Model.PopupEvent.SearchSelect, { index: root.searchSelectedIndex + 1 })
-    Keys.onUpPressed: root.dispatched(Model.PopupEvent.SearchSelect, { index: root.searchSelectedIndex - 1 })
+    Keys.onDownPressed: {
+      if (root.canSelectResult) {
+        root.dispatched(Model.PopupEvent.SearchSelect, { index: root.searchSelectedIndex + 1 })
+      }
+    }
+    Keys.onUpPressed: {
+      if (root.canSelectResult) {
+        root.dispatched(Model.PopupEvent.SearchSelect, { index: root.searchSelectedIndex - 1 })
+      }
+    }
 
     PanelActionButton {
       id: cancelAddBtn
+      visible: root.canStopAdd
       anchors.right: parent.right
       anchors.rightMargin: Style.space(4)
       anchors.verticalCenter: parent.verticalCenter
@@ -121,7 +144,7 @@ Column {
   }
 
   Column {
-    visible: root.mode === Model.PopupMode.Add && root.searchResults.length > 0
+    visible: root.canSelectResult
     width: parent.width
     spacing: Style.space(2)
 
@@ -145,11 +168,18 @@ Column {
         HoverHandler {
           id: resHover
           cursorShape: Qt.PointingHandCursor
-          onHoveredChanged: if (hovered) root.dispatched(Model.PopupEvent.SearchSelect, { index: resultRow.index })
+          onHoveredChanged: {
+            if (hovered && root.canSelectResult) {
+              root.dispatched(Model.PopupEvent.SearchSelect, { index: resultRow.index })
+            }
+          }
         }
 
         TapHandler {
-          onTapped: root.tickerCommitted(resultRow.modelData.symbol, resultRow.modelData.name)
+          onTapped: root.dispatched(Model.PopupEvent.CommitTicker, {
+            symbol: resultRow.modelData.symbol,
+            name: resultRow.modelData.name
+          })
         }
 
         RowLayout {

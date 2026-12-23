@@ -13,7 +13,7 @@ Rectangle {
 
   property var rowQuote: null
   property bool isCurrent: false
-  property var popupState: Model.createPopupState(Model.PopupMode.View)
+  property var popupState: Model.createPopupState()
   property int itemCount: 1
   property real rowPitch: Style.space(40)
   property Item watchlistContainer: null
@@ -26,17 +26,25 @@ Rectangle {
   property color downColor: Commons.Color.urgent
   property string fontName: Style.font.family
 
-  signal selected(string symbol)
-  signal pinToggled(string symbol)
-  signal chartRequested(string symbol)
-  signal removeRequested(string symbol)
   signal dispatched(string type, var payload)
 
-  readonly property bool editing: popupState ? Model.isEditingMode(popupState.mode) : false
   readonly property bool removable: itemCount > 1
-  readonly property int dragFromIndex: popupState && popupState.mode === Model.PopupMode.Edit && popupState.context ? popupState.context.dragFromIndex : -1
-  readonly property int dragTargetIndex: popupState && popupState.mode === Model.PopupMode.Edit && popupState.context ? popupState.context.dragTargetIndex : -1
-  readonly property real dragOffsetY: popupState && popupState.mode === Model.PopupMode.Edit && popupState.context ? popupState.context.dragOffsetY : 0
+  readonly property int dragFromIndex: (popupState && popupState.context && typeof popupState.context.dragFromIndex === "number")
+    ? popupState.context.dragFromIndex
+    : -1
+  readonly property int dragTargetIndex: (popupState && popupState.context && typeof popupState.context.dragTargetIndex === "number")
+    ? popupState.context.dragTargetIndex
+    : -1
+  readonly property real dragOffsetY: (popupState && popupState.context && typeof popupState.context.dragOffsetY === "number")
+    ? popupState.context.dragOffsetY
+    : 0
+
+  readonly property bool canSelect: Model.canDispatch(root.popupState, Model.PopupEvent.SelectSymbol)
+  readonly property bool canTogglePin: Model.canDispatch(root.popupState, Model.PopupEvent.TogglePin)
+  readonly property bool canOpenChart: Model.canDispatch(root.popupState, Model.PopupEvent.OpenChart)
+  readonly property bool canDragStart: Model.canDispatch(root.popupState, Model.PopupEvent.DragStart)
+  readonly property bool canDragMove: Model.canDispatch(root.popupState, Model.PopupEvent.DragMove)
+  readonly property bool canRemove: Model.canDispatch(root.popupState, Model.PopupEvent.RemoveTicker)
 
   readonly property bool isUp: !rowQuote || rowQuote.up
   readonly property bool isDragging: dragFromIndex === index
@@ -50,7 +58,7 @@ Rectangle {
   radius: Style.cornerRadius
   color: (isCurrent || isDragging)
     ? Style.selectedFillFor(root.fgColor, Commons.Color.accent)
-    : (rowHover.hovered && root.dragFromIndex < 0 ? Style.hoverFillFor(root.fgColor, Commons.Color.accent) : "transparent")
+    : (rowHover.hovered && !root.canDragMove ? Style.hoverFillFor(root.fgColor, Commons.Color.accent) : "transparent")
   border.width: (isCurrent || isDragging) ? 1 : 0
   border.color: isDragging ? Commons.Color.accent : Style.selectedBorderFor(root.fgColor, Commons.Color.accent)
 
@@ -59,19 +67,19 @@ Rectangle {
   transform: Translate {
     y: root.isDragging ? root.dragOffsetY : root.shiftY
     Behavior on y {
-      enabled: !root.isDragging && root.dragFromIndex >= 0
+      enabled: !root.isDragging && root.canDragMove
       NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic }
     }
   }
 
   HoverHandler {
     id: rowHover
-    cursorShape: root.dragFromIndex >= 0 ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+    cursorShape: root.canDragMove ? Qt.ClosedHandCursor : Qt.PointingHandCursor
   }
 
   TapHandler {
-    enabled: root.dragFromIndex < 0
-    onTapped: root.selected(root.modelData.symbol)
+    enabled: root.canSelect
+    onTapped: root.dispatched(Model.PopupEvent.SelectSymbol, { symbol: root.modelData.symbol })
   }
 
   RowLayout {
@@ -87,7 +95,7 @@ Rectangle {
 
       Rectangle {
         id: pinCheck
-        visible: !root.editing
+        visible: root.canTogglePin
         anchors.centerIn: parent
         width: Style.space(16)
         height: Style.space(16)
@@ -117,12 +125,12 @@ Rectangle {
           cursorShape: Qt.PointingHandCursor
           onClicked: function(mouse) {
             mouse.accepted = true
-            root.pinToggled(root.modelData.symbol)
+            root.dispatched(Model.PopupEvent.TogglePin, { symbol: root.modelData.symbol })
           }
         }
 
         PanelToolTip {
-          visible: pinMouse.containsMouse && root.dragFromIndex < 0
+          visible: pinMouse.containsMouse && !root.canDragMove
           text: root.translations
             ? Model.neutralizeMarkup(
                 root.translations.t(root.modelData.pinned ? "action.unpin" : "action.pin").arg(root.displayLabel),
@@ -135,7 +143,7 @@ Rectangle {
 
       Item {
         id: dragHandle
-        visible: root.editing
+        visible: root.canDragStart
         anchors.fill: parent
 
         PlainText {
@@ -153,7 +161,7 @@ Rectangle {
           anchors.fill: parent
           hoverEnabled: true
           preventStealing: true
-          enabled: root.editing && root.removable
+          enabled: root.canDragStart && root.removable
           cursorShape: !enabled ? Qt.ArrowCursor : (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
 
           onPressed: function(mouse) {
@@ -180,7 +188,7 @@ Rectangle {
         }
 
         PanelToolTip {
-          visible: dragMouse.containsMouse && root.dragFromIndex < 0 && dragMouse.enabled
+          visible: dragMouse.containsMouse && !root.canDragMove && dragMouse.enabled
           text: root.translations ? root.translations.t("action.reorder") : ""
           fontFamily: root.fontName
         }
@@ -256,7 +264,7 @@ Rectangle {
     }
 
     PanelActionButton {
-      visible: !root.editing
+      visible: root.canOpenChart
       Layout.alignment: Qt.AlignVCenter
       iconText: "󰏌"
       fontSize: Style.font.caption
@@ -266,12 +274,12 @@ Rectangle {
       foreground: root.dimColor
       hoverColor: root.fgColor
       fontFamily: root.fontName
-      onClicked: root.chartRequested(root.modelData.symbol)
+      onClicked: root.dispatched(Model.PopupEvent.OpenChart, { symbol: root.modelData.symbol })
     }
 
     PanelActionButton {
-      visible: root.editing
-      enabled: root.removable
+      visible: root.canRemove
+      enabled: root.canRemove && root.removable
       Layout.alignment: Qt.AlignVCenter
       iconText: "✕"
       fontSize: Style.font.caption
@@ -281,7 +289,7 @@ Rectangle {
       foreground: root.dimColor
       hoverColor: root.downColor
       fontFamily: root.fontName
-      onClicked: root.removeRequested(root.modelData.symbol)
+      onClicked: root.dispatched(Model.PopupEvent.RemoveTicker, { symbol: root.modelData.symbol })
     }
   }
 }

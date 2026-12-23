@@ -26,6 +26,9 @@ const PopupEvent = Object.freeze({
   Escape: "ESCAPE",
   StartAdd: "START_ADD",
   StopAdd: "STOP_ADD",
+  SelectSymbol: "SELECT_SYMBOL",
+  TogglePin: "TOGGLE_PIN",
+  OpenChart: "OPEN_CHART",
   DragStart: "DRAG_START",
   DragMove: "DRAG_MOVE",
   DragEnd: "DRAG_END",
@@ -34,8 +37,8 @@ const PopupEvent = Object.freeze({
   SearchStarted: "SEARCH_STARTED",
   SearchResultsLoaded: "SEARCH_RESULTS_LOADED",
   SearchSelect: "SEARCH_SELECT",
-  TickerAdded: "TICKER_ADDED",
-  TickerRemoved: "TICKER_REMOVED"
+  CommitTicker: "COMMIT_TICKER",
+  RemoveTicker: "REMOVE_TICKER"
 })
 const SPARK_HOSTS = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
 
@@ -113,35 +116,6 @@ function isEditingMode(mode) {
   return mode === PopupMode.Edit || mode === PopupMode.Add
 }
 
-function createPopupState(mode) {
-  if (mode === PopupMode.Edit) {
-    return {
-      mode: PopupMode.Edit,
-      context: {
-        dragFromIndex: -1,
-        dragTargetIndex: -1,
-        dragStartY: 0,
-        dragOffsetY: 0
-      }
-    }
-  }
-  if (mode === PopupMode.Add) {
-    return {
-      mode: PopupMode.Add,
-      context: {
-        searchResults: [],
-        searchSelectedIndex: 0,
-        pendingSearchQuery: "",
-        activeSearchQuery: ""
-      }
-    }
-  }
-  return {
-    mode: PopupMode.View,
-    context: {}
-  }
-}
-
 function isDragging(popupState) {
   return !!(popupState
     && popupState.mode === PopupMode.Edit
@@ -149,223 +123,329 @@ function isDragging(popupState) {
     && popupState.context.dragFromIndex >= 0)
 }
 
-function reducePopupState(currentState, event) {
-  const state = (currentState && isValidPopupMode(currentState.mode))
-    ? currentState
-    : createPopupState(PopupMode.View)
-  if (!event || typeof event !== "object") {
-    return { state: state, effects: [] }
-  }
-  const type = event.type
-  const payload = (event.payload && typeof event.payload === "object") ? event.payload : {}
-  const ctx = state.context || {}
+function hasSearchResults(popupState) {
+  return !!(popupState
+    && popupState.context
+    && isList(popupState.context.searchResults)
+    && popupState.context.searchResults.length > 0)
+}
+
+function buildPopupMachine() {
   const resetSearchEffects = [{ type: "stopSearchDebounce" }, { type: "clearSearchInput" }]
 
-  if (type === PopupEvent.Escape) {
-    if (state.mode === PopupMode.Add) return reducePopupState(state, { type: PopupEvent.StopAdd })
-    if (state.mode === PopupMode.Edit) return reducePopupState(state, { type: PopupEvent.ExitEdit })
-    return reducePopupState(state, { type: PopupEvent.ClosePopup })
+  function viewState() {
+    return { mode: PopupMode.View, context: {} }
   }
-
-  if (type === PopupEvent.EnterEdit) {
-    if (state.mode !== PopupMode.View) return { state: state, effects: [] }
-    return { state: createPopupState(PopupMode.Edit), effects: [] }
-  }
-
-  if (type === PopupEvent.ExitEdit) {
-    if (state.mode === PopupMode.View) return { state: state, effects: [] }
+  function editState() {
     return {
-      state: createPopupState(PopupMode.View),
-      effects: state.mode === PopupMode.Add ? resetSearchEffects : []
+      mode: PopupMode.Edit,
+      context: { dragFromIndex: -1, dragTargetIndex: -1, dragStartY: 0, dragOffsetY: 0 }
+    }
+  }
+  function addState() {
+    return {
+      mode: PopupMode.Add,
+      context: { searchResults: [], searchSelectedIndex: 0, pendingSearchQuery: "", activeSearchQuery: "" }
     }
   }
 
-  if (type === PopupEvent.ClosePopup) {
-    const effects = state.mode === PopupMode.Add
-      ? resetSearchEffects.concat([{ type: "closePopup" }])
-      : [{ type: "closePopup" }]
-    return {
-      state: createPopupState(PopupMode.View),
-      effects: effects
-    }
-  }
-
-  if (type === PopupEvent.StartAdd) {
-    return {
-      state: createPopupState(PopupMode.Add),
-      effects: [{ type: "focusSearchInput" }]
-    }
-  }
-
-  if (type === PopupEvent.StopAdd || type === PopupEvent.TickerAdded) {
-    if (state.mode !== PopupMode.Add) return { state: state, effects: [] }
-    return {
-      state: createPopupState(PopupMode.Edit),
-      effects: resetSearchEffects
-    }
-  }
-
-  if (type === PopupEvent.DragStart) {
-    if (state.mode === PopupMode.View) return { state: state, effects: [] }
+  function handleDragStart(state, payload, fromAdd) {
     const idx = Math.floor(Number(payload.index))
     const startY = Number(payload.startY)
     if (!isFinite(idx) || idx < 0 || !isFinite(startY)) return { state: state, effects: [] }
     return {
       state: {
         mode: PopupMode.Edit,
-        context: {
-          dragFromIndex: idx,
-          dragTargetIndex: idx,
-          dragStartY: startY,
-          dragOffsetY: 0
-        }
+        context: { dragFromIndex: idx, dragTargetIndex: idx, dragStartY: startY, dragOffsetY: 0 }
       },
-      effects: state.mode === PopupMode.Add ? resetSearchEffects : []
+      effects: fromAdd ? resetSearchEffects.slice() : []
     }
   }
 
-  if (type === PopupEvent.DragMove) {
-    if (state.mode !== PopupMode.Edit) return { state: state, effects: [] }
-    const idx = Math.floor(Number(payload.index))
-    if (ctx.dragFromIndex !== idx || idx < 0) return { state: state, effects: [] }
-    const currentY = Number(payload.currentY)
-    const rowPitch = Number(payload.rowPitch)
-    const itemCount = Math.floor(Number(payload.itemCount))
-    if (!isFinite(currentY) || !isFinite(rowPitch) || rowPitch <= 0 || !isFinite(itemCount) || itemCount <= 1) {
-      return { state: state, effects: [] }
+  const viewOn = {}
+  viewOn[PopupEvent.SelectSymbol] = {
+    reduce: function(state, payload) {
+      return { state: state, effects: payload.symbol ? [{ type: "selectSymbol", symbol: payload.symbol }] : [] }
     }
-    const dy = currentY - ctx.dragStartY
-    const minDy = -idx * rowPitch
-    const maxDy = (itemCount - 1 - idx) * rowPitch
-    const offsetY = Math.max(minDy, Math.min(maxDy, dy))
-    const rawTarget = Math.round(idx + offsetY / rowPitch)
-    const targetIdx = Math.max(0, Math.min(itemCount - 1, rawTarget))
-    return {
-      state: {
-        mode: PopupMode.Edit,
-        context: {
-          dragFromIndex: ctx.dragFromIndex,
-          dragTargetIndex: targetIdx,
-          dragStartY: ctx.dragStartY,
-          dragOffsetY: offsetY
+  }
+  viewOn[PopupEvent.TogglePin] = {
+    reduce: function(state, payload) {
+      return { state: state, effects: payload.symbol ? [{ type: "togglePin", symbol: payload.symbol }] : [] }
+    }
+  }
+  viewOn[PopupEvent.OpenChart] = {
+    reduce: function(state, payload) {
+      return { state: state, effects: payload.symbol ? [{ type: "openChart", symbol: payload.symbol }] : [] }
+    }
+  }
+  viewOn[PopupEvent.EnterEdit] = {
+    reduce: function() { return { state: editState(), effects: [] } }
+  }
+  viewOn[PopupEvent.ClosePopup] = {
+    reduce: function() { return { state: viewState(), effects: [{ type: "closePopup" }] } }
+  }
+  viewOn[PopupEvent.Escape] = {
+    reduce: function() { return { state: viewState(), effects: [{ type: "closePopup" }] } }
+  }
+
+  const editOn = {}
+  editOn[PopupEvent.SelectSymbol] = {
+    guard: function(state) { return !isDragging(state) },
+    reduce: function(state, payload) {
+      return { state: state, effects: payload.symbol ? [{ type: "selectSymbol", symbol: payload.symbol }] : [] }
+    }
+  }
+  editOn[PopupEvent.ExitEdit] = {
+    reduce: function() { return { state: viewState(), effects: [] } }
+  }
+  editOn[PopupEvent.StartAdd] = {
+    reduce: function() { return { state: addState(), effects: [{ type: "focusSearchInput" }] } }
+  }
+  editOn[PopupEvent.DragStart] = {
+    reduce: function(state, payload) { return handleDragStart(state, payload, false) }
+  }
+  editOn[PopupEvent.DragMove] = {
+    guard: isDragging,
+    reduce: function(state, payload) {
+      const ctx = state.context
+      const idx = Math.floor(Number(payload.index))
+      if (ctx.dragFromIndex !== idx || idx < 0) return { state: state, effects: [] }
+      const currentY = Number(payload.currentY)
+      const rowPitch = Number(payload.rowPitch)
+      const itemCount = Math.floor(Number(payload.itemCount))
+      if (!isFinite(currentY) || !isFinite(rowPitch) || rowPitch <= 0 || !isFinite(itemCount) || itemCount <= 1) {
+        return { state: state, effects: [] }
+      }
+      const dy = currentY - ctx.dragStartY
+      const minDy = -idx * rowPitch
+      const maxDy = (itemCount - 1 - idx) * rowPitch
+      const offsetY = Math.max(minDy, Math.min(maxDy, dy))
+      const rawTarget = Math.round(idx + offsetY / rowPitch)
+      const targetIdx = Math.max(0, Math.min(itemCount - 1, rawTarget))
+      return {
+        state: {
+          mode: PopupMode.Edit,
+          context: {
+            dragFromIndex: ctx.dragFromIndex,
+            dragTargetIndex: targetIdx,
+            dragStartY: ctx.dragStartY,
+            dragOffsetY: offsetY
+          }
+        },
+        effects: []
+      }
+    }
+  }
+  editOn[PopupEvent.DragEnd] = {
+    guard: isDragging,
+    reduce: function(state) {
+      const from = state.context.dragFromIndex
+      const to = state.context.dragTargetIndex
+      const effects = (from >= 0 && to >= 0 && from !== to)
+        ? [{ type: "moveTicker", from: from, to: to }]
+        : []
+      return { state: editState(), effects: effects }
+    }
+  }
+  editOn[PopupEvent.DragCancel] = {
+    guard: isDragging,
+    reduce: function() { return { state: editState(), effects: [] } }
+  }
+  editOn[PopupEvent.RemoveTicker] = {
+    reduce: function(state, payload) {
+      return {
+        state: editState(),
+        effects: payload.symbol ? [{ type: "removeTicker", symbol: payload.symbol }] : []
+      }
+    }
+  }
+  editOn[PopupEvent.ClosePopup] = {
+    reduce: function() { return { state: viewState(), effects: [{ type: "closePopup" }] } }
+  }
+  editOn[PopupEvent.Escape] = {
+    reduce: function() { return { state: viewState(), effects: [] } }
+  }
+
+  const addOn = {}
+  addOn[PopupEvent.SelectSymbol] = {
+    reduce: function(state, payload) {
+      return { state: state, effects: payload.symbol ? [{ type: "selectSymbol", symbol: payload.symbol }] : [] }
+    }
+  }
+  addOn[PopupEvent.StopAdd] = {
+    reduce: function() { return { state: editState(), effects: resetSearchEffects.slice() } }
+  }
+  addOn[PopupEvent.SearchQueryChange] = {
+    reduce: function(state, payload) {
+      const ctx = state.context
+      const trimmed = String(payload.query || "").trim()
+      if (trimmed.length < 1) {
+        return {
+          state: {
+            mode: PopupMode.Add,
+            context: {
+              searchResults: [],
+              searchSelectedIndex: 0,
+              pendingSearchQuery: "",
+              activeSearchQuery: ctx.activeSearchQuery || ""
+            }
+          },
+          effects: [{ type: "stopSearchDebounce" }]
         }
-      },
-      effects: []
-    }
-  }
-
-  if (type === PopupEvent.DragEnd) {
-    if (state.mode !== PopupMode.Edit) return { state: state, effects: [] }
-    const from = ctx.dragFromIndex
-    const to = ctx.dragTargetIndex
-    const effects = (from >= 0 && to >= 0 && from !== to)
-      ? [{ type: "moveTicker", from: from, to: to }]
-      : []
-    return {
-      state: createPopupState(PopupMode.Edit),
-      effects: effects
-    }
-  }
-
-  if (type === PopupEvent.DragCancel || type === PopupEvent.TickerRemoved) {
-    if (state.mode !== PopupMode.Edit) return { state: state, effects: [] }
-    return {
-      state: createPopupState(PopupMode.Edit),
-      effects: []
-    }
-  }
-
-  if (type === PopupEvent.SearchQueryChange) {
-    if (state.mode !== PopupMode.Add) return { state: state, effects: [] }
-    const trimmed = String(payload.query || "").trim()
-    if (trimmed.length < 1) {
+      }
       return {
         state: {
           mode: PopupMode.Add,
           context: {
-            searchResults: [],
-            searchSelectedIndex: 0,
-            pendingSearchQuery: "",
+            searchResults: ctx.searchResults || [],
+            searchSelectedIndex: ctx.searchSelectedIndex || 0,
+            pendingSearchQuery: trimmed,
             activeSearchQuery: ctx.activeSearchQuery || ""
           }
         },
-        effects: [{ type: "stopSearchDebounce" }]
+        effects: [{ type: "restartSearchDebounce" }]
       }
     }
-    return {
-      state: {
-        mode: PopupMode.Add,
-        context: {
-          searchResults: ctx.searchResults || [],
-          searchSelectedIndex: ctx.searchSelectedIndex || 0,
-          pendingSearchQuery: trimmed,
-          activeSearchQuery: ctx.activeSearchQuery || ""
-        }
-      },
-      effects: [{ type: "restartSearchDebounce" }]
+  }
+  addOn[PopupEvent.SearchStarted] = {
+    reduce: function(state, payload) {
+      const ctx = state.context
+      return {
+        state: {
+          mode: PopupMode.Add,
+          context: {
+            searchResults: ctx.searchResults || [],
+            searchSelectedIndex: ctx.searchSelectedIndex || 0,
+            pendingSearchQuery: ctx.pendingSearchQuery || "",
+            activeSearchQuery: String(payload.query || "").trim()
+          }
+        },
+        effects: []
+      }
     }
   }
-
-  if (type === PopupEvent.SearchStarted) {
-    if (state.mode !== PopupMode.Add) return { state: state, effects: [] }
-    const query = String(payload.query || "").trim()
-    return {
-      state: {
-        mode: PopupMode.Add,
-        context: {
-          searchResults: ctx.searchResults || [],
-          searchSelectedIndex: ctx.searchSelectedIndex || 0,
-          pendingSearchQuery: ctx.pendingSearchQuery || "",
-          activeSearchQuery: query
-        }
-      },
-      effects: []
+  addOn[PopupEvent.SearchResultsLoaded] = {
+    reduce: function(state, payload) {
+      const ctx = state.context
+      const query = String(payload.query || "").trim()
+      if (!query || ctx.pendingSearchQuery !== query || ctx.activeSearchQuery !== query) {
+        return { state: state, effects: [] }
+      }
+      const results = isList(payload.results) ? Array.prototype.slice.call(payload.results) : []
+      return {
+        state: {
+          mode: PopupMode.Add,
+          context: {
+            searchResults: results,
+            searchSelectedIndex: 0,
+            pendingSearchQuery: ctx.pendingSearchQuery,
+            activeSearchQuery: ctx.activeSearchQuery
+          }
+        },
+        effects: []
+      }
     }
   }
-
-  if (type === PopupEvent.SearchResultsLoaded) {
-    if (state.mode !== PopupMode.Add) return { state: state, effects: [] }
-    const query = String(payload.query || "").trim()
-    if (!query || ctx.pendingSearchQuery !== query || ctx.activeSearchQuery !== query) {
-      return { state: state, effects: [] }
-    }
-    const results = isList(payload.results) ? Array.prototype.slice.call(payload.results) : []
-    return {
-      state: {
-        mode: PopupMode.Add,
-        context: {
-          searchResults: results,
-          searchSelectedIndex: 0,
-          pendingSearchQuery: ctx.pendingSearchQuery,
-          activeSearchQuery: ctx.activeSearchQuery
-        }
-      },
-      effects: []
-    }
-  }
-
-  if (type === PopupEvent.SearchSelect) {
-    if (state.mode !== PopupMode.Add) return { state: state, effects: [] }
-    const results = ctx.searchResults || []
-    if (results.length === 0) return { state: state, effects: [] }
-    const idx = Math.floor(Number(payload.index))
-    if (!isFinite(idx)) return { state: state, effects: [] }
-    const clamped = Math.max(0, Math.min(results.length - 1, idx))
-    return {
-      state: {
-        mode: PopupMode.Add,
-        context: {
-          searchResults: results,
-          searchSelectedIndex: clamped,
-          pendingSearchQuery: ctx.pendingSearchQuery || "",
-          activeSearchQuery: ctx.activeSearchQuery || ""
-        }
-      },
-      effects: []
+  addOn[PopupEvent.SearchSelect] = {
+    guard: hasSearchResults,
+    reduce: function(state, payload) {
+      const ctx = state.context
+      const results = ctx.searchResults
+      const idx = Math.floor(Number(payload.index))
+      if (!isFinite(idx)) return { state: state, effects: [] }
+      const clamped = Math.max(0, Math.min(results.length - 1, idx))
+      return {
+        state: {
+          mode: PopupMode.Add,
+          context: {
+            searchResults: results,
+            searchSelectedIndex: clamped,
+            pendingSearchQuery: ctx.pendingSearchQuery || "",
+            activeSearchQuery: ctx.activeSearchQuery || ""
+          }
+        },
+        effects: []
+      }
     }
   }
+  addOn[PopupEvent.CommitTicker] = {
+    reduce: function(state, payload) {
+      const sym = cleanSymbol(payload.symbol)
+      if (!sym) return { state: state, effects: [] }
+      return {
+        state: editState(),
+        effects: resetSearchEffects.concat([{
+          type: "addTicker",
+          symbol: sym,
+          name: String(payload.name || "")
+        }])
+      }
+    }
+  }
+  addOn[PopupEvent.DragStart] = {
+    reduce: function(state, payload) { return handleDragStart(state, payload, true) }
+  }
+  addOn[PopupEvent.RemoveTicker] = {
+    reduce: function(state, payload) {
+      return { state: state, effects: payload.symbol ? [{ type: "removeTicker", symbol: payload.symbol }] : [] }
+    }
+  }
+  addOn[PopupEvent.ClosePopup] = {
+    reduce: function() {
+      return { state: viewState(), effects: resetSearchEffects.concat([{ type: "closePopup" }]) }
+    }
+  }
+  addOn[PopupEvent.Escape] = {
+    reduce: function() { return { state: editState(), effects: resetSearchEffects.slice() } }
+  }
 
-  return { state: state, effects: [] }
+  const machine = {}
+  machine[PopupMode.View] = Object.freeze({ initialContext: viewState, on: Object.freeze(viewOn) })
+  machine[PopupMode.Edit] = Object.freeze({ initialContext: editState, on: Object.freeze(editOn) })
+  machine[PopupMode.Add] = Object.freeze({ initialContext: addState, on: Object.freeze(addOn) })
+  return Object.freeze(machine)
+}
+
+const POPUP_MACHINE = buildPopupMachine()
+
+function createPopupState(mode) {
+  const key = isValidPopupMode(mode) ? mode : PopupMode.View
+  return POPUP_MACHINE[key].initialContext()
+}
+
+function canDispatch(popupState, eventType) {
+  const state = (popupState && isValidPopupMode(popupState.mode))
+    ? popupState
+    : createPopupState(PopupMode.View)
+  const def = POPUP_MACHINE[state.mode]
+  if (!def || !def.on || !Object.prototype.hasOwnProperty.call(def.on, eventType)) return false
+  const transition = def.on[eventType]
+  if (typeof transition.guard === "function") return !!transition.guard(state)
+  return true
+}
+
+function allowedEvents(popupState) {
+  const state = (popupState && isValidPopupMode(popupState.mode))
+    ? popupState
+    : createPopupState(PopupMode.View)
+  const def = POPUP_MACHINE[state.mode]
+  if (!def || !def.on) return []
+  const keys = Object.keys(def.on)
+  const out = []
+  for (let i = 0; i < keys.length; i++) {
+    if (canDispatch(state, keys[i])) out.push(keys[i])
+  }
+  return out
+}
+
+function reducePopupState(currentState, event) {
+  const state = (currentState && isValidPopupMode(currentState.mode))
+    ? currentState
+    : createPopupState(PopupMode.View)
+  if (!event || typeof event !== "object") return { state: state, effects: [] }
+  if (!canDispatch(state, event.type)) return { state: state, effects: [] }
+  const payload = (event.payload && typeof event.payload === "object") ? event.payload : {}
+  return POPUP_MACHINE[state.mode].on[event.type].reduce(state, payload)
 }
 
 function nextBarMode(mode) {
@@ -930,6 +1010,7 @@ if (typeof module !== "undefined") {
     PopupMode: PopupMode,
     VALID_POPUP_MODES: VALID_POPUP_MODES,
     PopupEvent: PopupEvent,
+    POPUP_MACHINE: POPUP_MACHINE,
     SPARK_HOSTS: SPARK_HOSTS,
     DEFAULT_SYMBOLS: DEFAULT_SYMBOLS,
     copyDefaultSymbols: copyDefaultSymbols,
@@ -944,6 +1025,8 @@ if (typeof module !== "undefined") {
     isEditingMode: isEditingMode,
     createPopupState: createPopupState,
     isDragging: isDragging,
+    canDispatch: canDispatch,
+    allowedEvents: allowedEvents,
     reducePopupState: reducePopupState,
     nextBarMode: nextBarMode,
     clampRefreshSeconds: clampRefreshSeconds,
