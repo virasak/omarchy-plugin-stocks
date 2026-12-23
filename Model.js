@@ -16,9 +16,10 @@ const VALID_BAR_MODES = ["full", "compact", "price"]
 const PopupMode = Object.freeze({
   View: "view",
   Edit: "edit",
+  Dragging: "dragging",
   Add: "add"
 })
-const VALID_POPUP_MODES = [PopupMode.View, PopupMode.Edit, PopupMode.Add]
+const VALID_POPUP_MODES = [PopupMode.View, PopupMode.Edit, PopupMode.Dragging, PopupMode.Add]
 const PopupEvent = Object.freeze({
   EnterEdit: "ENTER_EDIT",
   ExitEdit: "EXIT_EDIT",
@@ -30,7 +31,6 @@ const PopupEvent = Object.freeze({
   TogglePin: "TOGGLE_PIN",
   OpenChart: "OPEN_CHART",
   DragStart: "DRAG_START",
-  DragMove: "DRAG_MOVE",
   DragEnd: "DRAG_END",
   DragCancel: "DRAG_CANCEL",
   SearchQueryChange: "SEARCH_QUERY_CHANGE",
@@ -113,14 +113,25 @@ function isValidPopupMode(mode) {
 }
 
 function isEditingMode(mode) {
-  return mode === PopupMode.Edit || mode === PopupMode.Add
+  return mode === PopupMode.Edit || mode === PopupMode.Dragging || mode === PopupMode.Add
 }
 
-function isDragging(popupState) {
-  return !!(popupState
-    && popupState.mode === PopupMode.Edit
-    && popupState.context
-    && popupState.context.dragFromIndex >= 0)
+function computeDragPosition(index, startY, currentY, rowPitch, itemCount) {
+  const idx = Math.floor(Number(index))
+  const start = Number(startY)
+  const curr = Number(currentY)
+  const pitch = Number(rowPitch)
+  const count = Math.floor(Number(itemCount))
+  if (!isFinite(idx) || idx < 0 || !isFinite(start) || !isFinite(curr) || !isFinite(pitch) || pitch <= 0 || !isFinite(count) || count <= 1) {
+    return { offsetY: 0, targetIndex: isFinite(idx) && idx >= 0 ? idx : -1 }
+  }
+  const dy = curr - start
+  const minDy = -idx * pitch
+  const maxDy = (count - 1 - idx) * pitch
+  const offsetY = Math.max(minDy, Math.min(maxDy, dy))
+  const rawTarget = Math.round(idx + offsetY / pitch)
+  const targetIndex = Math.max(0, Math.min(count - 1, rawTarget))
+  return { offsetY: offsetY, targetIndex: targetIndex }
 }
 
 function hasSearchResults(popupState) {
@@ -137,28 +148,15 @@ function buildPopupMachine() {
     return { mode: PopupMode.View, context: {} }
   }
   function editState() {
-    return {
-      mode: PopupMode.Edit,
-      context: { dragFromIndex: -1, dragTargetIndex: -1, dragStartY: 0, dragOffsetY: 0 }
-    }
+    return { mode: PopupMode.Edit, context: {} }
+  }
+  function draggingState() {
+    return { mode: PopupMode.Dragging, context: {} }
   }
   function addState() {
     return {
       mode: PopupMode.Add,
       context: { searchResults: [], searchSelectedIndex: 0, pendingSearchQuery: "", activeSearchQuery: "" }
-    }
-  }
-
-  function handleDragStart(state, payload, fromAdd) {
-    const idx = Math.floor(Number(payload.index))
-    const startY = Number(payload.startY)
-    if (!isFinite(idx) || idx < 0 || !isFinite(startY)) return { state: state, effects: [] }
-    return {
-      state: {
-        mode: PopupMode.Edit,
-        context: { dragFromIndex: idx, dragTargetIndex: idx, dragStartY: startY, dragOffsetY: 0 }
-      },
-      effects: fromAdd ? resetSearchEffects.slice() : []
     }
   }
 
@@ -190,7 +188,6 @@ function buildPopupMachine() {
 
   const editOn = {}
   editOn[PopupEvent.SelectSymbol] = {
-    guard: function(state) { return !isDragging(state) },
     reduce: function(state, payload) {
       return { state: state, effects: payload.symbol ? [{ type: "selectSymbol", symbol: payload.symbol }] : [] }
     }
@@ -202,54 +199,7 @@ function buildPopupMachine() {
     reduce: function() { return { state: addState(), effects: [{ type: "focusSearchInput" }] } }
   }
   editOn[PopupEvent.DragStart] = {
-    reduce: function(state, payload) { return handleDragStart(state, payload, false) }
-  }
-  editOn[PopupEvent.DragMove] = {
-    guard: isDragging,
-    reduce: function(state, payload) {
-      const ctx = state.context
-      const idx = Math.floor(Number(payload.index))
-      if (ctx.dragFromIndex !== idx || idx < 0) return { state: state, effects: [] }
-      const currentY = Number(payload.currentY)
-      const rowPitch = Number(payload.rowPitch)
-      const itemCount = Math.floor(Number(payload.itemCount))
-      if (!isFinite(currentY) || !isFinite(rowPitch) || rowPitch <= 0 || !isFinite(itemCount) || itemCount <= 1) {
-        return { state: state, effects: [] }
-      }
-      const dy = currentY - ctx.dragStartY
-      const minDy = -idx * rowPitch
-      const maxDy = (itemCount - 1 - idx) * rowPitch
-      const offsetY = Math.max(minDy, Math.min(maxDy, dy))
-      const rawTarget = Math.round(idx + offsetY / rowPitch)
-      const targetIdx = Math.max(0, Math.min(itemCount - 1, rawTarget))
-      return {
-        state: {
-          mode: PopupMode.Edit,
-          context: {
-            dragFromIndex: ctx.dragFromIndex,
-            dragTargetIndex: targetIdx,
-            dragStartY: ctx.dragStartY,
-            dragOffsetY: offsetY
-          }
-        },
-        effects: []
-      }
-    }
-  }
-  editOn[PopupEvent.DragEnd] = {
-    guard: isDragging,
-    reduce: function(state) {
-      const from = state.context.dragFromIndex
-      const to = state.context.dragTargetIndex
-      const effects = (from >= 0 && to >= 0 && from !== to)
-        ? [{ type: "moveTicker", from: from, to: to }]
-        : []
-      return { state: editState(), effects: effects }
-    }
-  }
-  editOn[PopupEvent.DragCancel] = {
-    guard: isDragging,
-    reduce: function() { return { state: editState(), effects: [] } }
+    reduce: function() { return { state: draggingState(), effects: [] } }
   }
   editOn[PopupEvent.RemoveTicker] = {
     reduce: function(state, payload) {
@@ -264,6 +214,28 @@ function buildPopupMachine() {
   }
   editOn[PopupEvent.Escape] = {
     reduce: function() { return { state: viewState(), effects: [] } }
+  }
+
+  const draggingOn = {}
+  draggingOn[PopupEvent.DragEnd] = {
+    reduce: function(state, payload) {
+      const from = Math.floor(Number(payload.from))
+      const to = Math.floor(Number(payload.to))
+      const effects = [{ type: "resetDrag" }]
+      if (isFinite(from) && isFinite(to) && from >= 0 && to >= 0 && from !== to) {
+        effects.push({ type: "moveTicker", from: from, to: to })
+      }
+      return { state: editState(), effects: effects }
+    }
+  }
+  draggingOn[PopupEvent.DragCancel] = {
+    reduce: function() { return { state: editState(), effects: [{ type: "resetDrag" }] } }
+  }
+  draggingOn[PopupEvent.Escape] = {
+    reduce: function() { return { state: editState(), effects: [{ type: "resetDrag" }] } }
+  }
+  draggingOn[PopupEvent.ClosePopup] = {
+    reduce: function() { return { state: viewState(), effects: [{ type: "resetDrag" }, { type: "closePopup" }] } }
   }
 
   const addOn = {}
@@ -383,7 +355,7 @@ function buildPopupMachine() {
     }
   }
   addOn[PopupEvent.DragStart] = {
-    reduce: function(state, payload) { return handleDragStart(state, payload, true) }
+    reduce: function() { return { state: draggingState(), effects: resetSearchEffects.slice() } }
   }
   addOn[PopupEvent.RemoveTicker] = {
     reduce: function(state, payload) {
@@ -402,6 +374,7 @@ function buildPopupMachine() {
   const machine = {}
   machine[PopupMode.View] = Object.freeze({ initialContext: viewState, on: Object.freeze(viewOn) })
   machine[PopupMode.Edit] = Object.freeze({ initialContext: editState, on: Object.freeze(editOn) })
+  machine[PopupMode.Dragging] = Object.freeze({ initialContext: draggingState, on: Object.freeze(draggingOn) })
   machine[PopupMode.Add] = Object.freeze({ initialContext: addState, on: Object.freeze(addOn) })
   return Object.freeze(machine)
 }
@@ -1023,8 +996,8 @@ if (typeof module !== "undefined") {
     isValidBarMode: isValidBarMode,
     isValidPopupMode: isValidPopupMode,
     isEditingMode: isEditingMode,
+    computeDragPosition: computeDragPosition,
     createPopupState: createPopupState,
-    isDragging: isDragging,
     canDispatch: canDispatch,
     allowedEvents: allowedEvents,
     reducePopupState: reducePopupState,

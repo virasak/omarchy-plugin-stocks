@@ -24,6 +24,7 @@ Column {
   readonly property bool canEnterEdit: Model.canDispatch(root.popupState, Model.PopupEvent.EnterEdit)
   readonly property bool canStartAdd: Model.canDispatch(root.popupState, Model.PopupEvent.StartAdd)
   readonly property bool canExitEdit: Model.canDispatch(root.popupState, Model.PopupEvent.ExitEdit)
+  readonly property bool canDragEnd: Model.canDispatch(root.popupState, Model.PopupEvent.DragEnd)
   readonly property bool canQuerySearch: Model.canDispatch(root.popupState, Model.PopupEvent.SearchQueryChange)
   readonly property bool canStopAdd: Model.canDispatch(root.popupState, Model.PopupEvent.StopAdd)
   readonly property bool canSelectResult: Model.canDispatch(root.popupState, Model.PopupEvent.SearchSelect)
@@ -71,12 +72,14 @@ Column {
   Row {
     width: parent.width
     spacing: Style.space(6)
-    visible: root.canStartAdd || root.canExitEdit
+    visible: root.canStartAdd || root.canExitEdit || root.canDragEnd
 
     Button {
       width: Math.floor((parent.width - parent.spacing) / 2)
       height: Style.spacing.controlHeight
-      visible: root.canStartAdd
+      visible: root.canStartAdd || root.canDragEnd
+      enabled: root.canStartAdd
+      opacity: enabled ? 1.0 : 0.45
       text: root.translations ? root.translations.t("search.add") : ""
       fontSize: Style.font.bodySmall
       foreground: root.fgColor
@@ -88,7 +91,9 @@ Column {
     Button {
       width: parent.width - parent.spacing - Math.floor((parent.width - parent.spacing) / 2)
       height: Style.spacing.controlHeight
-      visible: root.canExitEdit
+      visible: root.canExitEdit || root.canDragEnd
+      enabled: root.canExitEdit
+      opacity: enabled ? 1.0 : 0.45
       text: root.translations ? root.translations.t("edit.done") : ""
       fontSize: Style.font.bodySmall
       foreground: root.fgColor

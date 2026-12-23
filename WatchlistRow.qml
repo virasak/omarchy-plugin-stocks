@@ -14,6 +14,9 @@ Rectangle {
   property var rowQuote: null
   property bool isCurrent: false
   property var popupState: Model.createPopupState()
+  property int dragFromIndex: -1
+  property int dragTargetIndex: -1
+  property real dragOffsetY: 0
   property int itemCount: 1
   property real rowPitch: Style.space(40)
   property Item watchlistContainer: null
@@ -27,27 +30,19 @@ Rectangle {
   property string fontName: Style.font.family
 
   signal dispatched(string type, var payload)
+  signal dragPositionChanged(int index, real currentY)
 
   readonly property bool removable: itemCount > 1
-  readonly property int dragFromIndex: (popupState && popupState.context && typeof popupState.context.dragFromIndex === "number")
-    ? popupState.context.dragFromIndex
-    : -1
-  readonly property int dragTargetIndex: (popupState && popupState.context && typeof popupState.context.dragTargetIndex === "number")
-    ? popupState.context.dragTargetIndex
-    : -1
-  readonly property real dragOffsetY: (popupState && popupState.context && typeof popupState.context.dragOffsetY === "number")
-    ? popupState.context.dragOffsetY
-    : 0
 
   readonly property bool canSelect: Model.canDispatch(root.popupState, Model.PopupEvent.SelectSymbol)
   readonly property bool canTogglePin: Model.canDispatch(root.popupState, Model.PopupEvent.TogglePin)
   readonly property bool canOpenChart: Model.canDispatch(root.popupState, Model.PopupEvent.OpenChart)
   readonly property bool canDragStart: Model.canDispatch(root.popupState, Model.PopupEvent.DragStart)
-  readonly property bool canDragMove: Model.canDispatch(root.popupState, Model.PopupEvent.DragMove)
+  readonly property bool canDragEnd: Model.canDispatch(root.popupState, Model.PopupEvent.DragEnd)
   readonly property bool canRemove: Model.canDispatch(root.popupState, Model.PopupEvent.RemoveTicker)
 
   readonly property bool isUp: !rowQuote || rowQuote.up
-  readonly property bool isDragging: dragFromIndex === index
+  readonly property bool isDragging: canDragEnd && dragFromIndex === index
   readonly property real shiftY: Model.dragRowShift(index, dragFromIndex, dragTargetIndex, rowPitch)
   readonly property string displayLabel: modelData ? (modelData.shortLabel || modelData.symbol) : ""
   readonly property color accentTone: isUp ? upColor : downColor
@@ -58,7 +53,7 @@ Rectangle {
   radius: Style.cornerRadius
   color: (isCurrent || isDragging)
     ? Style.selectedFillFor(root.fgColor, Commons.Color.accent)
-    : (rowHover.hovered && !root.canDragMove ? Style.hoverFillFor(root.fgColor, Commons.Color.accent) : "transparent")
+    : (rowHover.hovered && !root.canDragEnd ? Style.hoverFillFor(root.fgColor, Commons.Color.accent) : "transparent")
   border.width: (isCurrent || isDragging) ? 1 : 0
   border.color: isDragging ? Commons.Color.accent : Style.selectedBorderFor(root.fgColor, Commons.Color.accent)
 
@@ -67,14 +62,14 @@ Rectangle {
   transform: Translate {
     y: root.isDragging ? root.dragOffsetY : root.shiftY
     Behavior on y {
-      enabled: !root.isDragging && root.canDragMove
+      enabled: !root.isDragging && root.canDragEnd
       NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic }
     }
   }
 
   HoverHandler {
     id: rowHover
-    cursorShape: root.canDragMove ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+    cursorShape: root.canDragEnd ? Qt.ClosedHandCursor : Qt.PointingHandCursor
   }
 
   TapHandler {
@@ -130,7 +125,7 @@ Rectangle {
         }
 
         PanelToolTip {
-          visible: pinMouse.containsMouse && !root.canDragMove
+          visible: pinMouse.containsMouse && !root.canDragEnd
           text: root.translations
             ? Model.neutralizeMarkup(
                 root.translations.t(root.modelData.pinned ? "action.unpin" : "action.pin").arg(root.displayLabel),
@@ -143,7 +138,7 @@ Rectangle {
 
       Item {
         id: dragHandle
-        visible: root.canDragStart
+        visible: root.canDragStart || root.canDragEnd
         anchors.fill: parent
 
         PlainText {
@@ -161,7 +156,7 @@ Rectangle {
           anchors.fill: parent
           hoverEnabled: true
           preventStealing: true
-          enabled: root.canDragStart && root.removable
+          enabled: (root.canDragStart || root.canDragEnd) && root.removable
           cursorShape: !enabled ? Qt.ArrowCursor : (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
 
           onPressed: function(mouse) {
@@ -175,12 +170,7 @@ Rectangle {
             if (!root.isDragging) return
             const target = root.watchlistContainer || root.parent
             const currentY = target ? dragHandle.mapToItem(target, 0, mouse.y).y : mouse.y
-            root.dispatched(Model.PopupEvent.DragMove, {
-              index: root.index,
-              currentY: currentY,
-              rowPitch: root.rowPitch,
-              itemCount: root.itemCount
-            })
+            root.dragPositionChanged(root.index, currentY)
           }
 
           onReleased: root.dispatched(Model.PopupEvent.DragEnd, null)
@@ -188,7 +178,7 @@ Rectangle {
         }
 
         PanelToolTip {
-          visible: dragMouse.containsMouse && !root.canDragMove && dragMouse.enabled
+          visible: dragMouse.containsMouse && !root.canDragEnd && dragMouse.enabled
           text: root.translations ? root.translations.t("action.reorder") : ""
           fontFamily: root.fontName
         }
@@ -278,8 +268,9 @@ Rectangle {
     }
 
     PanelActionButton {
-      visible: root.canRemove
+      visible: root.canRemove || root.canDragEnd
       enabled: root.canRemove && root.removable
+      opacity: enabled ? 1.0 : 0.45
       Layout.alignment: Qt.AlignVCenter
       iconText: "✕"
       fontSize: Style.font.caption

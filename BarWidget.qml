@@ -75,6 +75,7 @@ BarWidget {
       else if (eff.type === "addTicker") addTicker(eff.symbol, eff.name)
       else if (eff.type === "removeTicker") removeTicker(eff.symbol)
       else if (eff.type === "moveTicker") moveTicker(eff.from, eff.to)
+      else if (eff.type === "resetDrag") watchlistCol.resetDrag()
       else if (eff.type === "focusSearchInput") tickerSearch.focusInput()
       else if (eff.type === "clearSearchInput") tickerSearch.clearInput()
       else if (eff.type === "stopSearchDebounce") searchDebounce.stop()
@@ -637,6 +638,31 @@ BarWidget {
           spacing: Style.space(4)
 
           readonly property real rowPitch: Style.space(36) + spacing
+          property int dragFromIndex: -1
+          property int dragTargetIndex: -1
+          property real dragStartY: 0
+          property real dragOffsetY: 0
+
+          function beginDrag(idx, startY) {
+            dragFromIndex = idx
+            dragTargetIndex = idx
+            dragStartY = startY
+            dragOffsetY = 0
+          }
+
+          function updateDrag(idx, currentY) {
+            if (dragFromIndex !== idx || idx < 0) return
+            const pos = Model.computeDragPosition(idx, dragStartY, currentY, rowPitch, root.symbols.length)
+            dragOffsetY = pos.offsetY
+            dragTargetIndex = pos.targetIndex
+          }
+
+          function resetDrag() {
+            dragFromIndex = -1
+            dragTargetIndex = -1
+            dragStartY = 0
+            dragOffsetY = 0
+          }
 
           Repeater {
             model: root.symbols
@@ -646,6 +672,9 @@ BarWidget {
               rowQuote: root.quotes[modelData.symbol] || null
               isCurrent: modelData.symbol === root.activeSymbol
               popupState: root.popupState
+              dragFromIndex: watchlistCol.dragFromIndex
+              dragTargetIndex: watchlistCol.dragTargetIndex
+              dragOffsetY: watchlistCol.dragOffsetY
               itemCount: root.symbols.length
               rowPitch: watchlistCol.rowPitch
               watchlistContainer: watchlistCol
@@ -658,14 +687,29 @@ BarWidget {
               downColor: root.downColor
               fontName: root.fontName
 
-              onDispatched: function(type, payload) { root.dispatchPopup(type, payload) }
+              onDragPositionChanged: function(idx, currentY) { watchlistCol.updateDrag(idx, currentY) }
+              onDispatched: function(type, payload) {
+                if (type === Model.PopupEvent.DragStart && payload) {
+                  watchlistCol.beginDrag(payload.index, payload.startY)
+                  root.dispatchPopup(type, null)
+                  return
+                }
+                if (type === Model.PopupEvent.DragEnd) {
+                  root.dispatchPopup(type, {
+                    from: watchlistCol.dragFromIndex,
+                    to: watchlistCol.dragTargetIndex
+                  })
+                  return
+                }
+                root.dispatchPopup(type, payload)
+              }
             }
           }
         }
 
         WheelScroll {
           flickable: watchlistFlick
-          enabled: !Model.canDispatch(root.popupState, Model.PopupEvent.DragMove) && watchlistFlick.contentHeight > watchlistFlick.height
+          enabled: !Model.canDispatch(root.popupState, Model.PopupEvent.DragEnd) && watchlistFlick.contentHeight > watchlistFlick.height
         }
       }
 
