@@ -8,6 +8,7 @@ Clicking the bar widget opens a `PopupCard` showing the US market session status
 - `popup-hero` displays the active symbol's `shortLabel`, hydrated `name`, price, signed change/percent, `Sparkline`, and `HIGH`/`LOW`/`PREV` values.
 - `popup-ranges` switches `range` between `1d` (`5m`), `5d` (`15m`), and `1mo` (`1d`), persists to `stocks.json`, and refetches quotes and sparkline points.
 - `popup-rows` lists each watchlist symbol with pin toggle checkbox, name, mini `Sparkline`, price, percent badge, and external Yahoo Finance chart button.
+- `popup-source` displays a subtle clickable Yahoo Finance credit link in the popup footer that opens `https://finance.yahoo.com`.
 
 ## How to get to it (user POV)
 
@@ -17,6 +18,7 @@ Clicking the bar widget opens a `PopupCard` showing the US market session status
 - Click a watchlist row to select it as `activeSymbol` in the hero card.
 - Click a row's checkbox to pin or unpin it from the top bar.
 - Click a row's chart button (`󰏌`) to open Yahoo Finance in the browser.
+- Click the `Data by Yahoo Finance` link at the bottom of the popup to open `https://finance.yahoo.com`.
 
 ## Driving it with verify-stocks.sh
 

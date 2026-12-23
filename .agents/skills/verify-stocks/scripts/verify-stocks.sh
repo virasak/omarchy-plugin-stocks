@@ -350,6 +350,38 @@ ShellRoot {
     return null
   }
 
+  function findByObjectName(node, name, seen) {
+    if (!node) return null
+    if (!seen) seen = []
+    for (var s = 0; s < seen.length; s++) {
+      if (seen[s] === node) return null
+    }
+    seen.push(node)
+    if (node.objectName === name) return node
+    var lists = [node.children, node.data]
+    for (var l = 0; l < lists.length; l++) {
+      var arr = lists[l]
+      if (!arr || typeof arr.length !== "number") continue
+      for (var i = 0; i < arr.length; i++) {
+        var found = findByObjectName(arr[i], name, seen)
+        if (found) return found
+      }
+    }
+    return null
+  }
+
+  function checkSourceLinkVisibleAndUnclipped() {
+    var popupRoot = (root.popupCard && root.popupCard.contentItem && root.popupCard.contentItem.length > 0)
+      ? root.popupCard.contentItem[0]
+      : root.popupCard
+    var srcLink = findByObjectName(popupRoot, "sourceLink", [])
+    if (!srcLink || !srcLink.visible || srcLink.width <= 0 || srcLink.height <= 0) return false
+    var holder = popupRoot ? popupRoot.parent : null
+    if (!holder || holder.height <= 0) return true
+    var bottomY = srcLink.mapToItem(holder, 0, srcLink.height).y
+    return bottomY <= holder.height + 1
+  }
+
   function findSymbolItem(sym) {
     if (!root.widget || !root.widget.symbols) return null
     for (var i = 0; i < root.widget.symbols.length; i++) {
@@ -516,6 +548,8 @@ ShellRoot {
         } else if (root.phase === 3) {
           root.settleTicks++
           if (root.settleTicks < 2) return
+          root.assertions["sourceLinkVisible"] = checkSourceLinkVisibleAndUnclipped()
+          root.assertions["sourceUrlValid"] = (w.sourceUrl === "https://finance.yahoo.com" && typeof w.openSource === "function")
           root.phase = 4
           grabPopup("popup.png", finish)
         }
@@ -596,6 +630,7 @@ ShellRoot {
           if (root.settleTicks < 1) return
           root.swapSym0 = w.symbols.length > 0 ? w.symbols[0].symbol : ""
           root.swapSym1 = w.symbols.length > 1 ? w.symbols[1].symbol : ""
+          root.assertions["sourceLinkVisible"] = checkSourceLinkVisibleAndUnclipped()
           root.phase = 5
           grabPopup("popup-edit.png", function() {
             w.moveTicker(0, 1)
@@ -645,6 +680,7 @@ ShellRoot {
           root.settleTicks++
           if (root.settleTicks < 2) return
           root.assertions["searchResultsPresent"] = w.searchResults.length > 0
+          root.assertions["sourceLinkVisible"] = checkSourceLinkVisibleAndUnclipped()
           root.phase = 6
           grabPopup("popup.png", function() {
             grabItem(frame, "bar.png", finish)

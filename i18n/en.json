@@ -14,6 +14,7 @@
   "edit.done": "Done",
   "action.refresh": "Refresh quotes",
   "action.chart": "Open %1 chart on Yahoo Finance",
+  "action.source": "Open Yahoo Finance",
   "action.pin": "Pin %1 to top bar",
   "action.unpin": "Unpin %1 from top bar",
   "action.remove": "Remove %1",
@@ -23,5 +24,6 @@
   "stats.prev": "PREV",
   "empty.loading": "Loading quotes...",
   "empty.offline": "Unable to reach market feed",
+  "source.credit": "Data by Yahoo Finance",
   "tooltip.hint": "%1 · Click for watchlist · Scroll to switch · Right-click to refresh"
 }

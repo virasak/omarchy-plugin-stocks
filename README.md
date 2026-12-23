@@ -11,7 +11,7 @@ An Omarchy shell bar plugin that monitors US stocks, ETFs, and indices with live
 ## Features
 
 - **Top Bar Watcher** pins one or more symbols directly to the Omarchy status bar (defaults to the `center` section).
-- **Interactive Watchlist Popup** shows live US market session state (`MARKET OPEN`, `PRE-MARKET`, `AFTER HOURS`, `MARKET CLOSED`), a hero card with high/low/previous close and Canvas sparkline, `1D`/`5D`/`1M` timeframe chips, Yahoo Finance chart links (`󰏌`), pin checkboxes, and a scrollable watchlist.
+- **Interactive Watchlist Popup** shows live US market session state (`MARKET OPEN`, `PRE-MARKET`, `AFTER HOURS`, `MARKET CLOSED`), a hero card with high/low/previous close and Canvas sparkline, `1D`/`5D`/`1M` timeframe chips, Yahoo Finance chart links (`󰏌`), pin checkboxes, a scrollable watchlist, and a clickable Yahoo Finance source credit link in the footer.
 - **Edit Mode** lets you drag-reorder rows (`󰇝`), remove symbols (`✕`), or add tickers via Yahoo Finance search.
 - **Bar Mouse Actions** support left-click to toggle the popup, middle-click to cycle bar display mode (`full`, `compact`, `price`), right-click to refresh quotes, and scroll wheel to cycle the active symbol.
 
@@ -64,6 +64,7 @@ rm -f ~/.local/state/omarchy/settings/stocks.json
   - `https://query1.finance.yahoo.com/v7/finance/spark` (fallback `query2.finance.yahoo.com`) returns quotes, sparklines, and symbol metadata in one request
   - `https://query2.finance.yahoo.com/v1/finance/search` (only while typing in the add-ticker search box)
   - `https://finance.yahoo.com/chart/<ticker>` (opened in your default browser when clicking a row's chart button)
+  - `https://finance.yahoo.com` (opened in your default browser when clicking the popup footer credit link)
 - Local watchlist state is stored atomically in `~/.local/state/omarchy/settings/stocks.json` and does not overwrite Omarchy configuration files.
 
 ## Testing & Validation
