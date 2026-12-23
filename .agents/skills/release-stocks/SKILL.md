@@ -123,33 +123,31 @@ Never modify `~/.local/state/omarchy/settings/stocks.json` during testing.
 
    If `develop` has moved ahead and cannot fast-forward, merge `origin/main` into `develop` instead of force-pushing.
 
-5. **Update the live checkout to `main`, tag `vX.Y.Z`, and publish the GitHub Release**:
+5. **Confirm automated release publishing and update the live checkout to `main`**:
+
+   Merging `develop` -> `main` with a bumped `manifest.json` version automatically triggers `.github/workflows/release.yml` (`Release`) to run `node test.js`, create annotated tag `vX.Y.Z`, and publish the GitHub Release with generated notes. Non-release merges to `main` (where the `vX.Y.Z` tag and release already exist) skip cleanly.
+
+   Wait for the workflow run to finish and confirm the release:
+
+   ```bash
+   gh run list --workflow release.yml --limit 5
+   gh release view vX.Y.Z --json tagName,url
+   ```
+
+   To preview or manually re-run the workflow, trigger it via `workflow_dispatch` (pass `-f dry_run=true` to preview without creating a tag or release):
+
+   ```bash
+   gh workflow run release.yml --ref main -f dry_run=true
+   gh workflow run release.yml --ref main
+   ```
+
+   Then update the live checkout to `main` and confirm `"version"` and the exact tag match `vX.Y.Z`:
 
    ```bash
    git -C ~/.config/omarchy/plugins/virasak.stocks checkout main && \
      git -C ~/.config/omarchy/plugins/virasak.stocks pull --ff-only origin main && \
-     grep '"version"' ~/.config/omarchy/plugins/virasak.stocks/manifest.json
-   ```
-
-   Confirm `"version"` matches `X.Y.Z`, then create and push an annotated tag on `main`:
-
-   ```bash
-   git -C ~/.config/omarchy/plugins/virasak.stocks tag -a vX.Y.Z -m "Release vX.Y.Z" main && \
-     git -C ~/.config/omarchy/plugins/virasak.stocks push origin vX.Y.Z
-   ```
-
-   Publish release notes summarizing merged PRs and linking the compare range (`<prev-ref>...vX.Y.Z`):
-
-   ```bash
-   gh release create vX.Y.Z --title "vX.Y.Z" --notes-file - <<'EOF'
-   ## What's Changed
-
-   - **<Summary> (#<pr>)**: <Concise change description>.
-
-   ## Full Changelog
-
-   https://github.com/virasak/omarchy-plugin-stocks/compare/<prev-ref>...vX.Y.Z
-   EOF
+     grep '"version"' ~/.config/omarchy/plugins/virasak.stocks/manifest.json && \
+     git -C ~/.config/omarchy/plugins/virasak.stocks describe --tags --exact-match
    ```
 
 6. **Validate, reload, and verify the live release**:
