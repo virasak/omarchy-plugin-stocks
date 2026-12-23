@@ -23,6 +23,7 @@ BarWidget {
   property bool fetchFailed: false
   property real lastFetchMs: 0
   property string _lastSavedPayload: ""
+  property var _writtenPayloads: []
   property bool _saveQueued: false
   property int _sparkHostIndex: 0
   property int _retryCount: 0
@@ -158,9 +159,12 @@ BarWidget {
     printErrors: false
     onFileChanged: reload()
     onLoaded: {
-      if (root.isDemoMode) return
+      if (root.isDemoMode || saveProc.running || root._saveQueued) return
       const raw = text()
-      if (raw.trim() !== "" && raw.trim() === root._lastSavedPayload.trim()) return
+      const trimmed = raw.trim()
+      if (trimmed !== "" && (trimmed === root._lastSavedPayload.trim() || root._writtenPayloads.indexOf(trimmed) !== -1)) {
+        return
+      }
       const parsed = Model.parseStateFile(raw)
       root.symbols = parsed.symbols
       root.activeSymbol = parsed.activeSymbol
@@ -173,6 +177,20 @@ BarWidget {
     }
   }
 
+  function _startSaveProc() {
+    const payload = root._lastSavedPayload
+    const trimmed = payload.trim()
+    if (trimmed !== "") {
+      root._writtenPayloads = root._writtenPayloads.concat([trimmed]).slice(-6)
+    }
+    saveProc.command = [
+      "bash", "-c",
+      "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s\\n' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
+      "bash", root.stateFilePath, payload
+    ]
+    saveProc.running = true
+  }
+
   function saveState() {
     const payload = Model.serializeState({
       symbols: root.symbols,
@@ -181,27 +199,19 @@ BarWidget {
       barMode: root.barMode
     })
     root._lastSavedPayload = payload
-    saveProc.payload = payload
     if (saveProc.running) {
       root._saveQueued = true
     } else {
-      saveProc.running = true
+      _startSaveProc()
     }
   }
 
   Process {
     id: saveProc
-    property string payload: ""
-    command: [
-      "bash", "-c",
-      "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s\\n' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
-      "bash", root.stateFilePath, saveProc.payload
-    ]
     onRunningChanged: {
       if (!running && root._saveQueued) {
         root._saveQueued = false
-        saveProc.payload = root._lastSavedPayload
-        saveProc.running = true
+        Qt.callLater(root._startSaveProc)
       }
     }
   }
