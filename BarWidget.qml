@@ -47,6 +47,7 @@ BarWidget {
 
   readonly property string stateFilePath: Quickshell.env("HOME") + "/.local/state/omarchy/settings/stocks.json"
   readonly property string userAgent: "Mozilla/5.0"
+  readonly property string sourceUrl: Model.SOURCE_URL
 
   readonly property color fgColor: root.bar ? root.bar.foreground : Commons.Color.popups.text
   readonly property bool darkPopupSurface: Util.luminance(Commons.Color.popups.background) < 0.5
@@ -263,6 +264,10 @@ BarWidget {
     const url = Model.chartUrl(sym)
     if (!url) return
     Qt.openUrlExternally(url)
+  }
+
+  function openSource() {
+    Qt.openUrlExternally(Model.SOURCE_URL)
   }
 
   function moveTicker(fromIndex, toIndex) {
@@ -496,7 +501,7 @@ BarWidget {
     owner: root
     open: root.popupOpen && root.bar !== null
     contentWidth: popup.fittedContentWidth(Style.space(376))
-    contentHeight: popup.fittedContentHeight(mainColumn.implicitHeight, Style.space(620))
+    contentHeight: popup.fittedContentHeight(mainColumn.implicitHeight, Style.space(660))
 
     Column {
       id: mainColumn
@@ -625,7 +630,8 @@ BarWidget {
       Flickable {
         id: watchlistFlick
         width: parent.width
-        height: Math.min(watchlistCol.implicitHeight, Style.space(36) * 8 + Style.space(4) * 7)
+        readonly property int maxVisibleRows: Model.canDispatch(root.popupState, Model.PopupEvent.SearchQueryChange) ? 3 : 8
+        height: Math.min(watchlistCol.implicitHeight, Style.space(36) * maxVisibleRows + Style.space(4) * (maxVisibleRows - 1))
         contentWidth: width
         contentHeight: watchlistCol.implicitHeight
         clip: true
@@ -713,17 +719,77 @@ BarWidget {
         }
       }
 
-      TickerSearch {
-        id: tickerSearch
+      Column {
         width: parent.width
-        popupState: root.popupState
-        translations: strings
-        fgColor: root.fgColor
-        dimColor: root.dimColor
-        faintColor: root.faintColor
-        fontName: root.fontName
+        spacing: Style.space(8)
 
-        onDispatched: function(type, payload) { root.dispatchPopup(type, payload) }
+        TickerSearch {
+          id: tickerSearch
+          width: parent.width
+          popupState: root.popupState
+          translations: strings
+          fgColor: root.fgColor
+          dimColor: root.dimColor
+          faintColor: root.faintColor
+          fontName: root.fontName
+
+          onDispatched: function(type, payload) { root.dispatchPopup(type, payload) }
+        }
+
+        Item {
+          id: sourceFooter
+          width: parent.width
+          height: sourceLink.height
+
+          Item {
+            id: sourceLink
+            objectName: "sourceLink"
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: sourceRow.implicitWidth + Style.space(8)
+            height: Math.max(Style.space(18), sourceRow.implicitHeight + Style.space(4))
+
+            Row {
+              id: sourceRow
+              anchors.centerIn: parent
+              spacing: Style.space(4)
+
+              PlainText {
+                text: strings.t("source.credit")
+                color: sourceMouse.containsMouse ? root.fgColor : root.faintColor
+                font.family: root.fontName
+                font.pixelSize: Style.font.caption
+                font.underline: sourceMouse.containsMouse
+                anchors.verticalCenter: parent.verticalCenter
+
+                Behavior on color { ColorAnimation { duration: Style.duration(60) } }
+              }
+
+              PlainText {
+                text: "󰏌"
+                color: sourceMouse.containsMouse ? root.fgColor : root.faintColor
+                font.family: root.fontName
+                font.pixelSize: Style.font.caption
+                anchors.verticalCenter: parent.verticalCenter
+
+                Behavior on color { ColorAnimation { duration: Style.duration(60) } }
+              }
+            }
+
+            MouseArea {
+              id: sourceMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.openSource()
+            }
+
+            PanelToolTip {
+              visible: sourceMouse.containsMouse
+              text: strings.t("action.source")
+              fontFamily: root.fontName
+            }
+          }
+        }
       }
     }
   }

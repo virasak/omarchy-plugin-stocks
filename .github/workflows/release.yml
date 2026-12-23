@@ -1,0 +1,163 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        required: false
+        default: false
+        description: "Validate version and preview release without creating tag or release"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify target branch
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          TARGET_REF: ${{ github.ref }}
+        run: |
+          if [[ "$DRY_RUN" != "true" && "$TARGET_REF" != "refs/heads/main" ]]; then
+            echo "::error::Real releases can only run on refs/heads/main (got '$TARGET_REF'). Use dry_run=true to preview from another branch."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run unit and static safety tests
+        run: node test.js
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(node -e '
+            const fs = require("fs");
+            const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            if (manifest.schemaVersion !== 1) {
+              console.error("::error::manifest.json schemaVersion must be 1 (got " + JSON.stringify(manifest.schemaVersion) + ").");
+              process.exit(1);
+            }
+            if (typeof manifest.version !== "string" || !/^\d+\.\d+\.\d+$/.test(manifest.version)) {
+              console.error("::error::manifest.json version must match MAJOR.MINOR.PATCH (got " + JSON.stringify(manifest.version) + ").");
+              process.exit(1);
+            }
+            console.log(manifest.version);
+          ')"
+          echo "Resolved version: ${VERSION}"
+
+          TAG="v${VERSION}"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            TAG_EXISTS=true
+            TAG_COMMIT="$(git rev-list -n 1 "refs/tags/${TAG}")"
+          else
+            TAG_EXISTS=false
+            TAG_COMMIT=""
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            RELEASE_EXISTS=true
+          else
+            RELEASE_EXISTS=false
+          fi
+
+          if [[ "$TAG_EXISTS" == "true" && "$RELEASE_EXISTS" == "true" ]]; then
+            echo "::notice::Release ${TAG} already exists (commit ${TAG_COMMIT}); skipping. Bump manifest.json version to publish a new release."
+            SHOULD_RELEASE=false
+          elif [[ "$TAG_EXISTS" == "true" && "$TAG_COMMIT" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag ${TAG} already points to ${TAG_COMMIT}, not ${GITHUB_SHA}."
+            exit 1
+          else
+            SHOULD_RELEASE=true
+          fi
+
+          PREV_TAG="$(git tag -l 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)"
+
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "tag_exists=${TAG_EXISTS}"
+            echo "release_exists=${RELEASE_EXISTS}"
+            echo "should_release=${SHOULD_RELEASE}"
+            echo "prev_tag=${PREV_TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Preview release (dry run)
+        if: steps.meta.outputs.should_release == 'true' && inputs.dry_run == true
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          PREV_LABEL="${PREV_TAG:-none}"
+          echo "Dry run preview for ${TAG}"
+          echo "Target SHA: ${TARGET_SHA}"
+          echo "Previous tag: ${PREV_LABEL}"
+          {
+            echo "### Release Dry Run"
+            echo ""
+            echo "- **Tag:** \`${TAG}\`"
+            echo "- **Target SHA:** \`${TARGET_SHA}\`"
+            echo "- **Previous tag:** \`${PREV_LABEL}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create annotated tag and publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TAG_EXISTS: ${{ steps.meta.outputs.tag_exists }}
+          PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          if [[ "$TAG_EXISTS" != "true" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Release $TAG" "$TARGET_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+
+          args=("$TAG" --verify-tag --title "$TAG" --generate-notes)
+          if [[ -n "$PREV_TAG" ]]; then
+            args+=(--notes-start-tag "$PREV_TAG")
+          fi
+
+          URL="$(gh release create "${args[@]}")"
+          echo "$URL"
+
+          PREV_LABEL="${PREV_TAG:-none}"
+          {
+            echo "### Published Release"
+            echo ""
+            echo "- **Tag:** \`${TAG}\`"
+            echo "- **SHA:** \`${TARGET_SHA}\`"
+            echo "- **Previous tag:** \`${PREV_LABEL}\`"
+            echo "- **URL:** ${URL}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write skip summary
+        if: steps.meta.outputs.should_release != 'true'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          echo "Release \`$TAG\` already exists; skipped." >> "$GITHUB_STEP_SUMMARY"
