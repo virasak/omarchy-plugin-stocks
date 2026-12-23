@@ -23,6 +23,7 @@ BarWidget {
   property bool fetchFailed: false
   property real lastFetchMs: 0
   property string _lastSavedPayload: ""
+  property var _writtenPayloads: []
   property bool _saveQueued: false
   property int _sparkHostIndex: 0
   property int _retryCount: 0
@@ -33,17 +34,10 @@ BarWidget {
   property real demoPrice: NaN
   property real demoChangePercent: NaN
 
-  // Search / Add Ticker / Edit Mode state
-  property bool editMode: false
-  property bool addingSymbol: false
-  property int dragFromIndex: -1
-  property int dragTargetIndex: -1
-  property real dragStartY: 0
-  property real dragOffsetY: 0
-  property var searchResults: []
-  property int searchSelectedIndex: 0
-  property string pendingSearchQuery: ""
-  property string activeSearchQuery: ""
+  property var popupState: Model.createPopupState()
+  readonly property string popupMode: popupState.mode
+  readonly property var popupContext: popupState.context
+  readonly property var searchResults: (popupContext && popupContext.searchResults) ? popupContext.searchResults : []
 
   readonly property bool autoRefreshEnabled: root.setting("autoRefresh", true) !== false
   readonly property int activeRefreshMs: Model.clampRefreshSeconds(
@@ -69,24 +63,36 @@ BarWidget {
     directory: Qt.resolvedUrl("i18n")
   }
 
+  function dispatchPopup(type, payload) {
+    const result = Model.reducePopupState(root.popupState, { type: type, payload: payload })
+    root.popupState = result.state
+    for (let i = 0; i < result.effects.length; i++) {
+      const eff = result.effects[i]
+      if (eff.type === "closePopup") popupOpen = false
+      else if (eff.type === "selectSymbol") selectSymbol(eff.symbol)
+      else if (eff.type === "togglePin") togglePin(eff.symbol)
+      else if (eff.type === "openChart") openChart(eff.symbol)
+      else if (eff.type === "addTicker") addTicker(eff.symbol, eff.name)
+      else if (eff.type === "removeTicker") removeTicker(eff.symbol)
+      else if (eff.type === "moveTicker") moveTicker(eff.from, eff.to)
+      else if (eff.type === "resetDrag") watchlistCol.resetDrag()
+      else if (eff.type === "focusSearchInput") tickerSearch.focusInput()
+      else if (eff.type === "clearSearchInput") tickerSearch.clearInput()
+      else if (eff.type === "stopSearchDebounce") searchDebounce.stop()
+      else if (eff.type === "restartSearchDebounce") searchDebounce.restart()
+    }
+  }
+
   function close() {
-    cancelDrag()
-    if (addingSymbol) stopAdding()
-    editMode = false
-    popupOpen = false
+    dispatchPopup(Model.PopupEvent.ClosePopup, null)
+  }
+
+  function enterEditMode() {
+    dispatchPopup(Model.PopupEvent.EnterEdit, null)
   }
 
   function exitEditMode() {
-    cancelDrag()
-    if (addingSymbol) stopAdding()
-    editMode = false
-  }
-
-  function cancelDrag() {
-    dragFromIndex = -1
-    dragTargetIndex = -1
-    dragStartY = 0
-    dragOffsetY = 0
+    dispatchPopup(Model.PopupEvent.ExitEdit, null)
   }
 
   function fmtNum(val, decimals) {
@@ -154,9 +160,12 @@ BarWidget {
     printErrors: false
     onFileChanged: reload()
     onLoaded: {
-      if (root.isDemoMode) return
+      if (root.isDemoMode || saveProc.running || root._saveQueued) return
       const raw = text()
-      if (raw.trim() !== "" && raw.trim() === root._lastSavedPayload.trim()) return
+      const trimmed = raw.trim()
+      if (trimmed !== "" && (trimmed === root._lastSavedPayload.trim() || root._writtenPayloads.indexOf(trimmed) !== -1)) {
+        return
+      }
       const parsed = Model.parseStateFile(raw)
       root.symbols = parsed.symbols
       root.activeSymbol = parsed.activeSymbol
@@ -169,6 +178,20 @@ BarWidget {
     }
   }
 
+  function _startSaveProc() {
+    const payload = root._lastSavedPayload
+    const trimmed = payload.trim()
+    if (trimmed !== "") {
+      root._writtenPayloads = root._writtenPayloads.concat([trimmed]).slice(-6)
+    }
+    saveProc.command = [
+      "bash", "-c",
+      "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s\\n' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
+      "bash", root.stateFilePath, payload
+    ]
+    saveProc.running = true
+  }
+
   function saveState() {
     const payload = Model.serializeState({
       symbols: root.symbols,
@@ -177,27 +200,19 @@ BarWidget {
       barMode: root.barMode
     })
     root._lastSavedPayload = payload
-    saveProc.payload = payload
     if (saveProc.running) {
       root._saveQueued = true
     } else {
-      saveProc.running = true
+      _startSaveProc()
     }
   }
 
   Process {
     id: saveProc
-    property string payload: ""
-    command: [
-      "bash", "-c",
-      "mkdir -p \"$(dirname \"$1\")\" && tmp=\"$1.tmp.$$\" && printf '%s\\n' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$1\"",
-      "bash", root.stateFilePath, saveProc.payload
-    ]
     onRunningChanged: {
       if (!running && root._saveQueued) {
         root._saveQueued = false
-        saveProc.payload = root._lastSavedPayload
-        saveProc.running = true
+        Qt.callLater(root._startSaveProc)
       }
     }
   }
@@ -233,7 +248,6 @@ BarWidget {
     if (!clean) return
     root.symbols = Model.addSymbolToList(root.symbols, clean, name || "")
     root.activeSymbol = clean
-    stopAdding()
     saveState()
     refresh(true)
   }
@@ -259,7 +273,6 @@ BarWidget {
 
   function removeTicker(sym) {
     if (root.symbols.length <= 1) return
-    cancelDrag()
     const next = Model.removeSymbolFromList(root.symbols, sym)
     root.symbols = next
     root.activeSymbol = Model.resolveActiveSymbol(next, root.activeSymbol)
@@ -267,20 +280,14 @@ BarWidget {
   }
 
   function startAdding() {
-    addingSymbol = true
-    searchResults = []
-    searchSelectedIndex = 0
-    tickerSearch.focusInput()
+    if (Model.canDispatch(root.popupState, Model.PopupEvent.EnterEdit)) {
+      dispatchPopup(Model.PopupEvent.EnterEdit, null)
+    }
+    dispatchPopup(Model.PopupEvent.StartAdd, null)
   }
 
   function stopAdding() {
-    addingSymbol = false
-    searchResults = []
-    searchSelectedIndex = 0
-    pendingSearchQuery = ""
-    activeSearchQuery = ""
-    searchDebounce.stop()
-    tickerSearch.clearInput()
+    dispatchPopup(Model.PopupEvent.StopAdd, null)
   }
 
   function refresh(resetRetries) {
@@ -378,18 +385,22 @@ BarWidget {
   }
 
   function runSearch() {
-    const q = String(root.pendingSearchQuery || "").trim()
+    if (!Model.canDispatch(root.popupState, Model.PopupEvent.SearchStarted)) return
+    const q = String(root.popupContext.pendingSearchQuery || "").trim()
     if (q.length < 1) {
-      searchResults = []
+      dispatchPopup(Model.PopupEvent.SearchQueryChange, { query: "" })
       return
     }
     if (!searchProc.running) startSearchProc()
   }
 
   function startSearchProc() {
-    activeSearchQuery = pendingSearchQuery
-    const url = Model.searchUrl(activeSearchQuery)
+    if (!Model.canDispatch(root.popupState, Model.PopupEvent.SearchStarted)) return
+    const query = String(root.popupContext.pendingSearchQuery || "").trim()
+    const url = Model.searchUrl(query)
     if (!url) return
+    searchProc.requestQuery = query
+    dispatchPopup(Model.PopupEvent.SearchStarted, { query: query })
     searchProc.command = [
       "curl", "-fsS", "--proto", "=https", "--proto-redir", "=https",
       "--connect-timeout", "4", "--max-time", "6",
@@ -401,9 +412,13 @@ BarWidget {
 
   Process {
     id: searchProc
+    property string requestQuery: ""
     onRunningChanged: {
-      if (!running && root.pendingSearchQuery !== root.activeSearchQuery && root.addingSymbol && root.pendingSearchQuery.trim() !== "") {
-        Qt.callLater(root.startSearchProc)
+      if (!running && Model.canDispatch(root.popupState, Model.PopupEvent.SearchStarted)) {
+        const pending = String(root.popupContext.pendingSearchQuery || "").trim()
+        if (pending !== "" && pending !== root.popupContext.activeSearchQuery) {
+          Qt.callLater(root.startSearchProc)
+        }
       }
     }
     onExited: function(code) {
@@ -419,9 +434,10 @@ BarWidget {
       id: searchStdout
       waitForEnd: true
       onStreamFinished: {
-        if (!root.addingSymbol || root.pendingSearchQuery !== root.activeSearchQuery) return
-        root.searchResults = Model.parseSearchResults(searchStdout.text, root.symbols)
-        root.searchSelectedIndex = 0
+        root.dispatchPopup(Model.PopupEvent.SearchResultsLoaded, {
+          query: searchProc.requestQuery,
+          results: Model.parseSearchResults(searchStdout.text, root.symbols)
+        })
       }
     }
   }
@@ -486,13 +502,9 @@ BarWidget {
       id: mainColumn
       width: parent.width
       spacing: Style.space(12)
-      focus: root.popupOpen && !root.addingSymbol
+      focus: root.popupOpen && !Model.canDispatch(root.popupState, Model.PopupEvent.SearchQueryChange)
 
-      Keys.onEscapePressed: {
-        if (root.addingSymbol) root.stopAdding()
-        else if (root.editMode) root.exitEditMode()
-        else root.close()
-      }
+      Keys.onEscapePressed: root.dispatchPopup(Model.PopupEvent.Escape, null)
 
       Item {
         width: parent.width
@@ -626,6 +638,31 @@ BarWidget {
           spacing: Style.space(4)
 
           readonly property real rowPitch: Style.space(36) + spacing
+          property int dragFromIndex: -1
+          property int dragTargetIndex: -1
+          property real dragStartY: 0
+          property real dragOffsetY: 0
+
+          function beginDrag(idx, startY) {
+            dragFromIndex = idx
+            dragTargetIndex = idx
+            dragStartY = startY
+            dragOffsetY = 0
+          }
+
+          function updateDrag(idx, currentY) {
+            if (dragFromIndex !== idx || idx < 0) return
+            const pos = Model.computeDragPosition(idx, dragStartY, currentY, rowPitch, root.symbols.length)
+            dragOffsetY = pos.offsetY
+            dragTargetIndex = pos.targetIndex
+          }
+
+          function resetDrag() {
+            dragFromIndex = -1
+            dragTargetIndex = -1
+            dragStartY = 0
+            dragOffsetY = 0
+          }
 
           Repeater {
             model: root.symbols
@@ -634,11 +671,11 @@ BarWidget {
               width: watchlistCol.width
               rowQuote: root.quotes[modelData.symbol] || null
               isCurrent: modelData.symbol === root.activeSymbol
-              editMode: root.editMode
-              removable: root.symbols.length > 1
-              dragFromIndex: root.dragFromIndex
-              dragTargetIndex: root.dragTargetIndex
-              dragOffsetY: root.dragOffsetY
+              popupState: root.popupState
+              dragFromIndex: watchlistCol.dragFromIndex
+              dragTargetIndex: watchlistCol.dragTargetIndex
+              dragOffsetY: watchlistCol.dragOffsetY
+              itemCount: root.symbols.length
               rowPitch: watchlistCol.rowPitch
               watchlistContainer: watchlistCol
               translations: strings
@@ -650,71 +687,43 @@ BarWidget {
               downColor: root.downColor
               fontName: root.fontName
 
-              onSelected: function(sym) { root.selectSymbol(sym) }
-              onPinToggled: function(sym) { root.togglePin(sym) }
-              onChartRequested: function(sym) { root.openChart(sym) }
-              onRemoveRequested: function(sym) { root.removeTicker(sym) }
-              onDragStarted: function(idx, startY) {
-                root.dragFromIndex = idx
-                root.dragTargetIndex = idx
-                root.dragStartY = startY
-                root.dragOffsetY = 0
-              }
-              onDragMoved: function(idx, currentY) {
-                const dy = currentY - root.dragStartY
-                const minDy = -idx * watchlistCol.rowPitch
-                const maxDy = (root.symbols.length - 1 - idx) * watchlistCol.rowPitch
-                root.dragOffsetY = Math.max(minDy, Math.min(maxDy, dy))
-                const target = Math.round(idx + root.dragOffsetY / watchlistCol.rowPitch)
-                root.dragTargetIndex = Math.max(0, Math.min(root.symbols.length - 1, target))
-              }
-              onDragEnded: {
-                const from = root.dragFromIndex
-                const to = root.dragTargetIndex
-                root.cancelDrag()
-                if (from >= 0 && to >= 0 && from !== to) {
-                  root.moveTicker(from, to)
+              onDragPositionChanged: function(idx, currentY) { watchlistCol.updateDrag(idx, currentY) }
+              onDispatched: function(type, payload) {
+                if (type === Model.PopupEvent.DragStart && payload) {
+                  watchlistCol.beginDrag(payload.index, payload.startY)
+                  root.dispatchPopup(type, null)
+                  return
                 }
+                if (type === Model.PopupEvent.DragEnd) {
+                  root.dispatchPopup(type, {
+                    from: watchlistCol.dragFromIndex,
+                    to: watchlistCol.dragTargetIndex
+                  })
+                  return
+                }
+                root.dispatchPopup(type, payload)
               }
-              onDragCanceled: root.cancelDrag()
             }
           }
         }
 
         WheelScroll {
           flickable: watchlistFlick
-          enabled: root.dragFromIndex < 0 && watchlistFlick.contentHeight > watchlistFlick.height
+          enabled: !Model.canDispatch(root.popupState, Model.PopupEvent.DragEnd) && watchlistFlick.contentHeight > watchlistFlick.height
         }
       }
 
       TickerSearch {
         id: tickerSearch
         width: parent.width
-        editMode: root.editMode
-        addingSymbol: root.addingSymbol
-        searchResults: root.searchResults
-        searchSelectedIndex: root.searchSelectedIndex
+        popupState: root.popupState
         translations: strings
         fgColor: root.fgColor
         dimColor: root.dimColor
         faintColor: root.faintColor
         fontName: root.fontName
 
-        onEditRequested: root.editMode = true
-        onDoneRequested: root.exitEditMode()
-        onAddingStarted: root.startAdding()
-        onAddingStopped: root.stopAdding()
-        onQueryChanged: function(query) {
-          root.pendingSearchQuery = String(query || "").trim()
-          if (root.pendingSearchQuery.length < 1) {
-            searchDebounce.stop()
-            root.searchResults = []
-            return
-          }
-          searchDebounce.restart()
-        }
-        onSelectionChanged: function(idx) { root.searchSelectedIndex = idx }
-        onTickerCommitted: function(sym, name) { root.addTicker(sym, name) }
+        onDispatched: function(type, payload) { root.dispatchPopup(type, payload) }
       }
     }
   }

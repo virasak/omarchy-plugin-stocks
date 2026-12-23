@@ -19,6 +19,197 @@ assert.strictEqual(Model.DEFAULT_REFRESH_SECONDS, 60)
 assert.strictEqual(Model.CLOSED_REFRESH_SECONDS, 300)
 assert.deepStrictEqual(Model.VALID_RANGES, ["1d", "5d", "1mo"])
 assert.deepStrictEqual(Model.VALID_BAR_MODES, ["full", "compact", "price"])
+assert.deepStrictEqual(Model.PopupMode, { View: "view", Edit: "edit", Dragging: "dragging", Add: "add" })
+assert.strictEqual(Object.isFrozen(Model.PopupMode), true)
+assert.deepStrictEqual(Model.VALID_POPUP_MODES, ["view", "edit", "dragging", "add"])
+assert.strictEqual(Model.isValidPopupMode("view"), true)
+assert.strictEqual(Model.isValidPopupMode("edit"), true)
+assert.strictEqual(Model.isValidPopupMode("dragging"), true)
+assert.strictEqual(Model.isValidPopupMode("add"), true)
+assert.strictEqual(Model.isValidPopupMode("unknown"), false)
+assert.strictEqual(Model.isEditingMode(Model.PopupMode.View), false)
+assert.strictEqual(Model.isEditingMode(Model.PopupMode.Edit), true)
+assert.strictEqual(Model.isEditingMode(Model.PopupMode.Dragging), true)
+assert.strictEqual(Model.isEditingMode(Model.PopupMode.Add), true)
+assert.strictEqual(Object.isFrozen(Model.PopupEvent), true)
+assert.strictEqual(Object.isFrozen(Model.POPUP_MACHINE), true)
+
+// computeDragPosition local geometry helper
+assert.deepStrictEqual(Model.computeDragPosition(1, 100, 200, 40, 3), { offsetY: 40, targetIndex: 2 })
+assert.deepStrictEqual(Model.computeDragPosition(1, 100, 0, 40, 3), { offsetY: -40, targetIndex: 0 })
+assert.deepStrictEqual(Model.computeDragPosition(0, 10, 25, 40, 3), { offsetY: 15, targetIndex: 0 })
+assert.deepStrictEqual(Model.computeDragPosition(0, 10, 35, 40, 3), { offsetY: 25, targetIndex: 1 })
+assert.deepStrictEqual(Model.computeDragPosition(0, 10, 50, 0, 3), { offsetY: 0, targetIndex: 0 })
+
+// Popup finite state machine (POPUP_MACHINE, canDispatch, allowedEvents)
+const viewInit = Model.createPopupState(Model.PopupMode.View)
+assert.deepStrictEqual(viewInit, { mode: "view", context: {} })
+assert.strictEqual(Model.canDispatch(viewInit, Model.PopupEvent.EnterEdit), true)
+assert.strictEqual(Model.canDispatch(viewInit, Model.PopupEvent.TogglePin), true)
+assert.strictEqual(Model.canDispatch(viewInit, Model.PopupEvent.OpenChart), true)
+assert.strictEqual(Model.canDispatch(viewInit, Model.PopupEvent.DragStart), false)
+assert.strictEqual(Model.canDispatch(viewInit, Model.PopupEvent.DragEnd), false)
+assert.strictEqual(Model.canDispatch(viewInit, Model.PopupEvent.RemoveTicker), false)
+assert.strictEqual(Model.canDispatch(viewInit, Model.PopupEvent.SearchQueryChange), false)
+assert(Model.allowedEvents(viewInit).indexOf(Model.PopupEvent.EnterEdit) !== -1)
+assert.strictEqual(Model.allowedEvents(viewInit).indexOf(Model.PopupEvent.DragStart), -1)
+
+const rSelectView = Model.reducePopupState(viewInit, { type: Model.PopupEvent.SelectSymbol, payload: { symbol: "AAPL" } })
+assert.deepStrictEqual(rSelectView.effects, [{ type: "selectSymbol", symbol: "AAPL" }])
+const rPinView = Model.reducePopupState(viewInit, { type: Model.PopupEvent.TogglePin, payload: { symbol: "AAPL" } })
+assert.deepStrictEqual(rPinView.effects, [{ type: "togglePin", symbol: "AAPL" }])
+const rChartView = Model.reducePopupState(viewInit, { type: Model.PopupEvent.OpenChart, payload: { symbol: "AAPL" } })
+assert.deepStrictEqual(rChartView.effects, [{ type: "openChart", symbol: "AAPL" }])
+
+const editInit = Model.createPopupState(Model.PopupMode.Edit)
+assert.deepStrictEqual(editInit, { mode: "edit", context: {} })
+assert.strictEqual(Model.canDispatch(editInit, Model.PopupEvent.SelectSymbol), true)
+assert.strictEqual(Model.canDispatch(editInit, Model.PopupEvent.StartAdd), true)
+assert.strictEqual(Model.canDispatch(editInit, Model.PopupEvent.ExitEdit), true)
+assert.strictEqual(Model.canDispatch(editInit, Model.PopupEvent.DragStart), true)
+assert.strictEqual(Model.canDispatch(editInit, Model.PopupEvent.DragEnd), false)
+assert.strictEqual(Model.canDispatch(editInit, Model.PopupEvent.TogglePin), false)
+assert.strictEqual(Model.canDispatch(editInit, Model.PopupEvent.OpenChart), false)
+assert.strictEqual(Model.canDispatch(editInit, Model.PopupEvent.RemoveTicker), true)
+
+const addInit = Model.createPopupState(Model.PopupMode.Add)
+assert.deepStrictEqual(addInit, {
+  mode: "add",
+  context: { searchResults: [], searchSelectedIndex: 0, pendingSearchQuery: "", activeSearchQuery: "" }
+})
+assert.strictEqual(Model.canDispatch(addInit, Model.PopupEvent.SearchQueryChange), true)
+assert.strictEqual(Model.canDispatch(addInit, Model.PopupEvent.StopAdd), true)
+assert.strictEqual(Model.canDispatch(addInit, Model.PopupEvent.SearchSelect), false, "SearchSelect disabled with empty results")
+assert.strictEqual(Model.canDispatch(addInit, Model.PopupEvent.CommitTicker), true)
+assert.strictEqual(Model.canDispatch(addInit, Model.PopupEvent.EnterEdit), false)
+
+// View -> Edit transition
+const rEnter = Model.reducePopupState(viewInit, { type: Model.PopupEvent.EnterEdit })
+assert.strictEqual(rEnter.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rEnter.effects, [])
+
+// Drag events ignored in View mode
+const rDragInView = Model.reducePopupState(viewInit, { type: Model.PopupEvent.DragStart })
+assert.strictEqual(rDragInView.state.mode, Model.PopupMode.View)
+
+// Edit -> DragStart -> Dragging -> DragEnd / DragCancel / Escape / ClosePopup
+const rDragStart = Model.reducePopupState(rEnter.state, { type: Model.PopupEvent.DragStart })
+assert.strictEqual(rDragStart.state.mode, Model.PopupMode.Dragging)
+assert.deepStrictEqual(rDragStart.state.context, {})
+assert.strictEqual(Model.canDispatch(rDragStart.state, Model.PopupEvent.DragEnd), true)
+assert.strictEqual(Model.canDispatch(rDragStart.state, Model.PopupEvent.DragCancel), true)
+assert.strictEqual(Model.canDispatch(rDragStart.state, Model.PopupEvent.Escape), true)
+assert.strictEqual(Model.canDispatch(rDragStart.state, Model.PopupEvent.ClosePopup), true)
+assert.strictEqual(Model.canDispatch(rDragStart.state, Model.PopupEvent.SelectSymbol), false)
+assert.strictEqual(Model.canDispatch(rDragStart.state, Model.PopupEvent.StartAdd), false)
+assert.strictEqual(Model.canDispatch(rDragStart.state, Model.PopupEvent.ExitEdit), false)
+assert.strictEqual(Model.canDispatch(rDragStart.state, Model.PopupEvent.RemoveTicker), false)
+
+const rDragEnd = Model.reducePopupState(rDragStart.state, { type: Model.PopupEvent.DragEnd, payload: { from: 1, to: 2 } })
+assert.strictEqual(rDragEnd.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rDragEnd.effects, [{ type: "resetDrag" }, { type: "moveTicker", from: 1, to: 2 }])
+
+const rDragEndNoop = Model.reducePopupState(rDragStart.state, { type: Model.PopupEvent.DragEnd, payload: { from: 1, to: 1 } })
+assert.strictEqual(rDragEndNoop.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rDragEndNoop.effects, [{ type: "resetDrag" }])
+
+const rDragCancel = Model.reducePopupState(rDragStart.state, { type: Model.PopupEvent.DragCancel })
+assert.strictEqual(rDragCancel.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rDragCancel.effects, [{ type: "resetDrag" }])
+
+const rDragEsc = Model.reducePopupState(rDragStart.state, { type: Model.PopupEvent.Escape })
+assert.strictEqual(rDragEsc.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rDragEsc.effects, [{ type: "resetDrag" }])
+
+const rDragClose = Model.reducePopupState(rDragStart.state, { type: Model.PopupEvent.ClosePopup })
+assert.strictEqual(rDragClose.state.mode, Model.PopupMode.View)
+assert.deepStrictEqual(rDragClose.effects, [{ type: "resetDrag" }, { type: "closePopup" }])
+
+// RemoveTicker in Edit mode emits removeTicker effect
+const rRemoved = Model.reducePopupState(rEnter.state, { type: Model.PopupEvent.RemoveTicker, payload: { symbol: "MSFT" } })
+assert.strictEqual(rRemoved.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rRemoved.effects, [{ type: "removeTicker", symbol: "MSFT" }])
+
+// StartAdd + search query lifecycle + stale result rejection + selection clamping
+const rAdd = Model.reducePopupState(rEnter.state, { type: Model.PopupEvent.StartAdd })
+assert.strictEqual(rAdd.state.mode, Model.PopupMode.Add)
+assert.deepStrictEqual(rAdd.effects, [{ type: "focusSearchInput" }])
+
+const rQuery = Model.reducePopupState(rAdd.state, { type: Model.PopupEvent.SearchQueryChange, payload: { query: "  AMZN " } })
+assert.strictEqual(rQuery.state.context.pendingSearchQuery, "AMZN")
+assert.deepStrictEqual(rQuery.effects, [{ type: "restartSearchDebounce" }])
+
+const rStarted = Model.reducePopupState(rQuery.state, { type: Model.PopupEvent.SearchStarted, payload: { query: "AMZN" } })
+assert.strictEqual(rStarted.state.context.activeSearchQuery, "AMZN")
+
+// Stale query ignored
+const rStale = Model.reducePopupState(rStarted.state, {
+  type: Model.PopupEvent.SearchResultsLoaded,
+  payload: { query: "OLD", results: [{ symbol: "OLD" }] }
+})
+assert.strictEqual(rStale.state.context.searchResults.length, 0)
+
+const rLoaded = Model.reducePopupState(rStarted.state, {
+  type: Model.PopupEvent.SearchResultsLoaded,
+  payload: { query: "AMZN", results: [{ symbol: "AMZN" }, { symbol: "AMZU" }] }
+})
+assert.strictEqual(rLoaded.state.context.searchResults.length, 2)
+assert.strictEqual(rLoaded.state.context.searchSelectedIndex, 0)
+assert.strictEqual(Model.canDispatch(rLoaded.state, Model.PopupEvent.SearchSelect), true, "SearchSelect enabled once results exist")
+
+const rSelHigh = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.SearchSelect, payload: { index: 99 } })
+assert.strictEqual(rSelHigh.state.context.searchSelectedIndex, 1)
+const rSelLow = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.SearchSelect, payload: { index: -5 } })
+assert.strictEqual(rSelLow.state.context.searchSelectedIndex, 0)
+
+// Empty query clears results and stops debounce
+const rClearQuery = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.SearchQueryChange, payload: { query: "   " } })
+assert.strictEqual(rClearQuery.state.context.searchResults.length, 0)
+assert.strictEqual(rClearQuery.state.context.pendingSearchQuery, "")
+assert.deepStrictEqual(rClearQuery.effects, [{ type: "stopSearchDebounce" }])
+assert.strictEqual(Model.canDispatch(rClearQuery.state, Model.PopupEvent.SearchSelect), false)
+
+// DragStart from Add transitions to Dragging and cleans search effects
+const rDragFromAdd = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.DragStart })
+assert.strictEqual(rDragFromAdd.state.mode, Model.PopupMode.Dragging)
+assert.deepStrictEqual(rDragFromAdd.state.context, {})
+assert.deepStrictEqual(rDragFromAdd.effects, [{ type: "stopSearchDebounce" }, { type: "clearSearchInput" }])
+
+// Escape cascade: Add -> Edit -> View -> ClosePopup
+const rEscAdd = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.Escape })
+assert.strictEqual(rEscAdd.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rEscAdd.effects, [{ type: "stopSearchDebounce" }, { type: "clearSearchInput" }])
+assert.strictEqual(rEscAdd.state.context.searchResults, undefined, "search context must be discarded on transition")
+
+const rEscEdit = Model.reducePopupState(rEscAdd.state, { type: Model.PopupEvent.Escape })
+assert.strictEqual(rEscEdit.state.mode, Model.PopupMode.View)
+assert.deepStrictEqual(rEscEdit.effects, [])
+
+const rEscView = Model.reducePopupState(rEscEdit.state, { type: Model.PopupEvent.Escape })
+assert.strictEqual(rEscView.state.mode, Model.PopupMode.View)
+assert.deepStrictEqual(rEscView.effects, [{ type: "closePopup" }])
+
+// ClosePopup from Add cleans search and closes popup
+const rCloseAdd = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.ClosePopup })
+assert.strictEqual(rCloseAdd.state.mode, Model.PopupMode.View)
+assert.deepStrictEqual(rCloseAdd.effects, [
+  { type: "stopSearchDebounce" },
+  { type: "clearSearchInput" },
+  { type: "closePopup" }
+])
+
+// CommitTicker validates symbol and transitions Add -> Edit with addTicker effect
+const rBadCommit = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.CommitTicker, payload: { symbol: "bad;!", name: "X" } })
+assert.strictEqual(rBadCommit.state.mode, Model.PopupMode.Add)
+assert.deepStrictEqual(rBadCommit.effects, [])
+
+const rGoodCommit = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.CommitTicker, payload: { symbol: "amzn", name: "Amazon" } })
+assert.strictEqual(rGoodCommit.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rGoodCommit.effects, [
+  { type: "stopSearchDebounce" },
+  { type: "clearSearchInput" },
+  { type: "addTicker", symbol: "AMZN", name: "Amazon" }
+])
 assert.deepStrictEqual(Model.SPARK_HOSTS, ["query1.finance.yahoo.com", "query2.finance.yahoo.com"])
 assert(Array.isArray(Model.DEFAULT_SYMBOLS) && Model.DEFAULT_SYMBOLS.length > 0)
 
@@ -482,6 +673,9 @@ for (let i = 0; i < qmlFiles.length; i++) {
   assert(!/\bduration\s*:\s*\d+/.test(src), file + " must wrap animation durations with Style.duration()")
   assert(!/http:\/\//.test(src), file + " must not contain insecure http:// URLs")
   assert(!/Qt\.darker\(/.test(src), file + " must use luminance-safe Util.alpha() instead of Qt.darker()")
+  if (file === "TickerSearch.qml" || file === "WatchlistRow.qml") {
+    assert(!/\bPopupMode\b/.test(src), file + " must gate UI via Model.canDispatch(), not PopupMode")
+  }
 
   const lines = src.split("\n")
   for (let l = 0; l < lines.length; l++) {

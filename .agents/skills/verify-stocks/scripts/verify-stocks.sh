@@ -388,8 +388,7 @@ ShellRoot {
       barText: w ? w.barText : "",
       tooltipString: w ? w.tooltipString : "",
       popupOpen: w ? w.popupOpen : false,
-      editMode: w ? w.editMode : false,
-      addingSymbol: w ? w.addingSymbol : false,
+      popupMode: w ? w.popupMode : "",
       searchResultsCount: w && w.searchResults ? w.searchResults.length : 0,
       searchResultSymbols: searchSyms,
       fetchFailed: w ? w.fetchFailed : false,
@@ -588,7 +587,8 @@ ShellRoot {
         } else if (root.phase === 3) {
           root.settleTicks++
           if (root.settleTicks < 2) return
-          w.editMode = true
+          w.enterEditMode()
+          root.assertions["inEditMode"] = w.popupMode === "edit"
           root.settleTicks = 0
           root.phase = 4
         } else if (root.phase === 4) {
@@ -620,8 +620,8 @@ ShellRoot {
         } else if (root.phase === 3) {
           root.settleTicks++
           if (root.settleTicks < 2) return
-          w.editMode = true
           w.startAdding()
+          root.assertions["inAddMode"] = w.popupMode === "add"
           root.settleTicks = 0
           root.phase = 4
         } else if (root.phase === 4) {

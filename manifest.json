@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "virasak.stocks",
   "name": "US Stocks",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "virasak",
   "license": "MIT",
   "description": "US stock and index watcher with intraday sparklines and watchlist popup",
