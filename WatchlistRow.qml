@@ -13,11 +13,8 @@ Rectangle {
 
   property var rowQuote: null
   property bool isCurrent: false
-  property bool editing: false
-  property bool removable: false
-  property int dragFromIndex: -1
-  property int dragTargetIndex: -1
-  property real dragOffsetY: 0
+  property var popupState: Model.createPopupState(Model.PopupMode.View)
+  property int itemCount: 1
   property real rowPitch: Style.space(40)
   property Item watchlistContainer: null
   property var translations: null
@@ -33,10 +30,13 @@ Rectangle {
   signal pinToggled(string symbol)
   signal chartRequested(string symbol)
   signal removeRequested(string symbol)
-  signal dragStarted(int index, real startY)
-  signal dragMoved(int index, real currentY)
-  signal dragEnded()
-  signal dragCanceled()
+  signal dispatched(string type, var payload)
+
+  readonly property bool editing: popupState ? Model.isEditingMode(popupState.mode) : false
+  readonly property bool removable: itemCount > 1
+  readonly property int dragFromIndex: popupState && popupState.mode === Model.PopupMode.Edit && popupState.context ? popupState.context.dragFromIndex : -1
+  readonly property int dragTargetIndex: popupState && popupState.mode === Model.PopupMode.Edit && popupState.context ? popupState.context.dragTargetIndex : -1
+  readonly property real dragOffsetY: popupState && popupState.mode === Model.PopupMode.Edit && popupState.context ? popupState.context.dragOffsetY : 0
 
   readonly property bool isUp: !rowQuote || rowQuote.up
   readonly property bool isDragging: dragFromIndex === index
@@ -160,18 +160,23 @@ Rectangle {
             mouse.accepted = true
             const target = root.watchlistContainer || root.parent
             const startY = target ? dragHandle.mapToItem(target, 0, mouse.y).y : mouse.y
-            root.dragStarted(root.index, startY)
+            root.dispatched(Model.PopupEvent.DragStart, { index: root.index, startY: startY })
           }
 
           onPositionChanged: function(mouse) {
             if (!root.isDragging) return
             const target = root.watchlistContainer || root.parent
             const currentY = target ? dragHandle.mapToItem(target, 0, mouse.y).y : mouse.y
-            root.dragMoved(root.index, currentY)
+            root.dispatched(Model.PopupEvent.DragMove, {
+              index: root.index,
+              currentY: currentY,
+              rowPitch: root.rowPitch,
+              itemCount: root.itemCount
+            })
           }
 
-          onReleased: root.dragEnded()
-          onCanceled: root.dragCanceled()
+          onReleased: root.dispatched(Model.PopupEvent.DragEnd, null)
+          onCanceled: root.dispatched(Model.PopupEvent.DragCancel, null)
         }
 
         PanelToolTip {

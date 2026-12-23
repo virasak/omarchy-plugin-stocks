@@ -8,21 +8,17 @@ import "Model.js" as Model
 Column {
   id: root
 
-  property string mode: Model.PopupMode.View
-  property var searchResults: []
-  property int searchSelectedIndex: 0
+  property var popupState: Model.createPopupState(Model.PopupMode.View)
+  readonly property string mode: popupState ? popupState.mode : Model.PopupMode.View
+  readonly property var searchResults: mode === Model.PopupMode.Add && popupState.context ? popupState.context.searchResults : []
+  readonly property int searchSelectedIndex: mode === Model.PopupMode.Add && popupState.context ? popupState.context.searchSelectedIndex : 0
   property var translations: null
   property color fgColor: Commons.Color.popups.text
   property color dimColor: Util.alpha(Commons.Color.popups.text, 0.72)
   property color faintColor: Util.alpha(Commons.Color.popups.text, 0.48)
   property string fontName: Style.font.family
 
-  signal editRequested()
-  signal doneRequested()
-  signal addingStarted()
-  signal addingStopped()
-  signal queryChanged(string query)
-  signal selectionChanged(int index)
+  signal dispatched(string type, var payload)
   signal tickerCommitted(string symbol, string name)
 
   function focusInput() {
@@ -59,7 +55,7 @@ Column {
     foreground: root.fgColor
     fontFamily: root.fontName
     bordered: true
-    onClicked: root.editRequested()
+    onClicked: root.dispatched(Model.PopupEvent.EnterEdit, null)
   }
 
   Row {
@@ -75,7 +71,7 @@ Column {
       foreground: root.fgColor
       fontFamily: root.fontName
       bordered: true
-      onClicked: root.addingStarted()
+      onClicked: root.dispatched(Model.PopupEvent.StartAdd, null)
     }
 
     Button {
@@ -86,7 +82,7 @@ Column {
       foreground: root.fgColor
       fontFamily: root.fontName
       bordered: true
-      onClicked: root.doneRequested()
+      onClicked: root.dispatched(Model.PopupEvent.ExitEdit, null)
     }
   }
 
@@ -100,22 +96,14 @@ Column {
     font.family: root.fontName
 
     onTextChanged: {
-      if (root.mode === Model.PopupMode.Add) root.queryChanged(text)
+      if (root.mode === Model.PopupMode.Add) root.dispatched(Model.PopupEvent.SearchQueryChange, { query: text })
     }
 
-    Keys.onEscapePressed: root.addingStopped()
+    Keys.onEscapePressed: root.dispatched(Model.PopupEvent.StopAdd, null)
     Keys.onReturnPressed: root.commitCurrentInput()
     Keys.onEnterPressed: root.commitCurrentInput()
-    Keys.onDownPressed: {
-      if (root.searchSelectedIndex < root.searchResults.length - 1) {
-        root.selectionChanged(root.searchSelectedIndex + 1)
-      }
-    }
-    Keys.onUpPressed: {
-      if (root.searchSelectedIndex > 0) {
-        root.selectionChanged(root.searchSelectedIndex - 1)
-      }
-    }
+    Keys.onDownPressed: root.dispatched(Model.PopupEvent.SearchSelect, { index: root.searchSelectedIndex + 1 })
+    Keys.onUpPressed: root.dispatched(Model.PopupEvent.SearchSelect, { index: root.searchSelectedIndex - 1 })
 
     PanelActionButton {
       id: cancelAddBtn
@@ -128,7 +116,7 @@ Column {
       foreground: root.dimColor
       hoverColor: root.fgColor
       fontFamily: root.fontName
-      onClicked: root.addingStopped()
+      onClicked: root.dispatched(Model.PopupEvent.StopAdd, null)
     }
   }
 
@@ -157,7 +145,7 @@ Column {
         HoverHandler {
           id: resHover
           cursorShape: Qt.PointingHandCursor
-          onHoveredChanged: if (hovered) root.selectionChanged(resultRow.index)
+          onHoveredChanged: if (hovered) root.dispatched(Model.PopupEvent.SearchSelect, { index: resultRow.index })
         }
 
         TapHandler {

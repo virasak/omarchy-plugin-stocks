@@ -29,6 +29,137 @@ assert.strictEqual(Model.isValidPopupMode("unknown"), false)
 assert.strictEqual(Model.isEditingMode(Model.PopupMode.View), false)
 assert.strictEqual(Model.isEditingMode(Model.PopupMode.Edit), true)
 assert.strictEqual(Model.isEditingMode(Model.PopupMode.Add), true)
+assert.strictEqual(Object.isFrozen(Model.PopupEvent), true)
+
+// Popup state context & event reducer
+const viewInit = Model.createPopupState(Model.PopupMode.View)
+assert.deepStrictEqual(viewInit, { mode: "view", context: {} })
+assert.strictEqual(Model.isDragging(viewInit), false)
+
+const editInit = Model.createPopupState(Model.PopupMode.Edit)
+assert.deepStrictEqual(editInit, {
+  mode: "edit",
+  context: { dragFromIndex: -1, dragTargetIndex: -1, dragStartY: 0, dragOffsetY: 0 }
+})
+assert.strictEqual(Model.isDragging(editInit), false)
+
+const addInit = Model.createPopupState(Model.PopupMode.Add)
+assert.deepStrictEqual(addInit, {
+  mode: "add",
+  context: { searchResults: [], searchSelectedIndex: 0, pendingSearchQuery: "", activeSearchQuery: "" }
+})
+
+// View -> Edit -> Add -> Edit -> View transitions + Escape cascade
+const rEnter = Model.reducePopupState(viewInit, { type: Model.PopupEvent.EnterEdit })
+assert.strictEqual(rEnter.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rEnter.effects, [])
+
+// Drag events ignored in View mode
+const rDragInView = Model.reducePopupState(viewInit, { type: Model.PopupEvent.DragStart, payload: { index: 0, startY: 10 } })
+assert.strictEqual(rDragInView.state.mode, Model.PopupMode.View)
+
+// DragStart -> DragMove (clamped) -> DragEnd (emits moveTicker)
+const rDragStart = Model.reducePopupState(rEnter.state, { type: Model.PopupEvent.DragStart, payload: { index: 1, startY: 100 } })
+assert.strictEqual(Model.isDragging(rDragStart.state), true)
+assert.strictEqual(rDragStart.state.context.dragFromIndex, 1)
+assert.strictEqual(rDragStart.state.context.dragTargetIndex, 1)
+
+const rDragMove = Model.reducePopupState(rDragStart.state, {
+  type: Model.PopupEvent.DragMove,
+  payload: { index: 1, currentY: 200, rowPitch: 40, itemCount: 3 }
+})
+assert.strictEqual(rDragMove.state.context.dragOffsetY, 40)
+assert.strictEqual(rDragMove.state.context.dragTargetIndex, 2)
+
+// DragMove for wrong index is ignored
+const rWrongIdx = Model.reducePopupState(rDragStart.state, {
+  type: Model.PopupEvent.DragMove,
+  payload: { index: 0, currentY: 200, rowPitch: 40, itemCount: 3 }
+})
+assert.strictEqual(rWrongIdx.state.context.dragOffsetY, 0)
+
+const rDragEnd = Model.reducePopupState(rDragMove.state, { type: Model.PopupEvent.DragEnd })
+assert.strictEqual(Model.isDragging(rDragEnd.state), false)
+assert.deepStrictEqual(rDragEnd.effects, [{ type: "moveTicker", from: 1, to: 2 }])
+
+const rDragCancel = Model.reducePopupState(rDragMove.state, { type: Model.PopupEvent.DragCancel })
+assert.strictEqual(Model.isDragging(rDragCancel.state), false)
+assert.deepStrictEqual(rDragCancel.effects, [])
+
+// TickerRemoved resets drag context in Edit mode
+const rRemovedDrag = Model.reducePopupState(rDragMove.state, { type: Model.PopupEvent.TickerRemoved })
+assert.strictEqual(Model.isDragging(rRemovedDrag.state), false)
+
+// StartAdd + search query lifecycle + stale result rejection + selection clamping
+const rAdd = Model.reducePopupState(rEnter.state, { type: Model.PopupEvent.StartAdd })
+assert.strictEqual(rAdd.state.mode, Model.PopupMode.Add)
+assert.deepStrictEqual(rAdd.effects, [{ type: "focusSearchInput" }])
+
+const rQuery = Model.reducePopupState(rAdd.state, { type: Model.PopupEvent.SearchQueryChange, payload: { query: "  AMZN " } })
+assert.strictEqual(rQuery.state.context.pendingSearchQuery, "AMZN")
+assert.deepStrictEqual(rQuery.effects, [{ type: "restartSearchDebounce" }])
+
+const rStarted = Model.reducePopupState(rQuery.state, { type: Model.PopupEvent.SearchStarted, payload: { query: "AMZN" } })
+assert.strictEqual(rStarted.state.context.activeSearchQuery, "AMZN")
+
+// Stale query ignored
+const rStale = Model.reducePopupState(rStarted.state, {
+  type: Model.PopupEvent.SearchResultsLoaded,
+  payload: { query: "OLD", results: [{ symbol: "OLD" }] }
+})
+assert.strictEqual(rStale.state.context.searchResults.length, 0)
+
+const rLoaded = Model.reducePopupState(rStarted.state, {
+  type: Model.PopupEvent.SearchResultsLoaded,
+  payload: { query: "AMZN", results: [{ symbol: "AMZN" }, { symbol: "AMZU" }] }
+})
+assert.strictEqual(rLoaded.state.context.searchResults.length, 2)
+assert.strictEqual(rLoaded.state.context.searchSelectedIndex, 0)
+
+const rSelHigh = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.SearchSelect, payload: { index: 99 } })
+assert.strictEqual(rSelHigh.state.context.searchSelectedIndex, 1)
+const rSelLow = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.SearchSelect, payload: { index: -5 } })
+assert.strictEqual(rSelLow.state.context.searchSelectedIndex, 0)
+
+// Empty query clears results and stops debounce
+const rClearQuery = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.SearchQueryChange, payload: { query: "   " } })
+assert.strictEqual(rClearQuery.state.context.searchResults.length, 0)
+assert.strictEqual(rClearQuery.state.context.pendingSearchQuery, "")
+assert.deepStrictEqual(rClearQuery.effects, [{ type: "stopSearchDebounce" }])
+
+// DragStart from Add transitions to Edit and cleans search effects
+const rDragFromAdd = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.DragStart, payload: { index: 0, startY: 5 } })
+assert.strictEqual(rDragFromAdd.state.mode, Model.PopupMode.Edit)
+assert.strictEqual(rDragFromAdd.state.context.dragFromIndex, 0)
+assert.deepStrictEqual(rDragFromAdd.effects, [{ type: "stopSearchDebounce" }, { type: "clearSearchInput" }])
+
+// Escape cascade: Add -> Edit -> View -> ClosePopup
+const rEscAdd = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.Escape })
+assert.strictEqual(rEscAdd.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rEscAdd.effects, [{ type: "stopSearchDebounce" }, { type: "clearSearchInput" }])
+assert.strictEqual(rEscAdd.state.context.searchResults, undefined, "search context must be discarded on transition")
+
+const rEscEdit = Model.reducePopupState(rEscAdd.state, { type: Model.PopupEvent.Escape })
+assert.strictEqual(rEscEdit.state.mode, Model.PopupMode.View)
+assert.deepStrictEqual(rEscEdit.effects, [])
+
+const rEscView = Model.reducePopupState(rEscEdit.state, { type: Model.PopupEvent.Escape })
+assert.strictEqual(rEscView.state.mode, Model.PopupMode.View)
+assert.deepStrictEqual(rEscView.effects, [{ type: "closePopup" }])
+
+// ClosePopup from Add cleans search and closes popup
+const rCloseAdd = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.ClosePopup })
+assert.strictEqual(rCloseAdd.state.mode, Model.PopupMode.View)
+assert.deepStrictEqual(rCloseAdd.effects, [
+  { type: "stopSearchDebounce" },
+  { type: "clearSearchInput" },
+  { type: "closePopup" }
+])
+
+// TickerAdded returns Add -> Edit cleanly
+const rTickerAdded = Model.reducePopupState(rLoaded.state, { type: Model.PopupEvent.TickerAdded })
+assert.strictEqual(rTickerAdded.state.mode, Model.PopupMode.Edit)
+assert.deepStrictEqual(rTickerAdded.effects, [{ type: "stopSearchDebounce" }, { type: "clearSearchInput" }])
 assert.deepStrictEqual(Model.SPARK_HOSTS, ["query1.finance.yahoo.com", "query2.finance.yahoo.com"])
 assert(Array.isArray(Model.DEFAULT_SYMBOLS) && Model.DEFAULT_SYMBOLS.length > 0)
 
