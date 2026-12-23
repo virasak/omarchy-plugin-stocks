@@ -42,5 +42,5 @@ Keep entries focused on user paths, stable widget handles, required state, comma
 - [Bar watcher](./bar-watcher.md) covers pinned ticker display, bar modes (`full`, `compact`, `price`), tooltip text, scroll switching, and preview overrides.
 - [Watchlist popup](./watchlist-popup.md) covers opening the `PopupCard`, market status header, hero card with `Sparkline`, `1D`/`5D`/`1M` range switching, and watchlist rows.
 - [Metadata hydration](./metadata-hydration.md) covers cold-start name hydration from Yahoo Finance `/v7/finance/spark` and preserving user-customized names and short labels.
-- [Edit and reorder](./edit-and-reorder.md) covers entering `editMode`, reordering rows, pinning/removing guards, and persisted order.
+- [Edit and reorder](./edit-and-reorder.md) covers entering `popupMode: "edit"`, reordering rows, pinning/removing guards, and persisted order.
 - [Ticker search](./ticker-search.md) covers `+ Add ticker`, inline Yahoo search, result filtering, and adding or cancelling tickers.

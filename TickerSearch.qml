@@ -8,8 +8,7 @@ import "Model.js" as Model
 Column {
   id: root
 
-  property bool editMode: false
-  property bool addingSymbol: false
+  property string mode: Model.PopupMode.View
   property var searchResults: []
   property int searchSelectedIndex: 0
   property var translations: null
@@ -54,7 +53,7 @@ Column {
   Button {
     width: parent.width
     height: Style.spacing.controlHeight
-    visible: !root.editMode
+    visible: root.mode === Model.PopupMode.View
     text: root.translations ? root.translations.t("edit.enter") : ""
     fontSize: Style.font.bodySmall
     foreground: root.fgColor
@@ -66,7 +65,7 @@ Column {
   Row {
     width: parent.width
     spacing: Style.space(6)
-    visible: root.editMode && !root.addingSymbol
+    visible: root.mode === Model.PopupMode.Edit
 
     Button {
       width: Math.floor((parent.width - parent.spacing) / 2)
@@ -93,7 +92,7 @@ Column {
 
   TextField {
     id: searchField
-    visible: root.addingSymbol
+    visible: root.mode === Model.PopupMode.Add
     width: parent.width
     trailingPadding: cancelAddBtn.width + Style.space(8)
     placeholderText: root.translations ? root.translations.t("search.placeholder") : ""
@@ -101,7 +100,7 @@ Column {
     font.family: root.fontName
 
     onTextChanged: {
-      if (root.addingSymbol) root.queryChanged(text)
+      if (root.mode === Model.PopupMode.Add) root.queryChanged(text)
     }
 
     Keys.onEscapePressed: root.addingStopped()
@@ -134,7 +133,7 @@ Column {
   }
 
   Column {
-    visible: root.addingSymbol && root.searchResults.length > 0
+    visible: root.mode === Model.PopupMode.Add && root.searchResults.length > 0
     width: parent.width
     spacing: Style.space(2)
 

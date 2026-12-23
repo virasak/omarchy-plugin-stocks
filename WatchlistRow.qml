@@ -13,7 +13,7 @@ Rectangle {
 
   property var rowQuote: null
   property bool isCurrent: false
-  property bool editMode: false
+  property bool editing: false
   property bool removable: false
   property int dragFromIndex: -1
   property int dragTargetIndex: -1
@@ -87,7 +87,7 @@ Rectangle {
 
       Rectangle {
         id: pinCheck
-        visible: !root.editMode
+        visible: !root.editing
         anchors.centerIn: parent
         width: Style.space(16)
         height: Style.space(16)
@@ -135,7 +135,7 @@ Rectangle {
 
       Item {
         id: dragHandle
-        visible: root.editMode
+        visible: root.editing
         anchors.fill: parent
 
         PlainText {
@@ -153,7 +153,7 @@ Rectangle {
           anchors.fill: parent
           hoverEnabled: true
           preventStealing: true
-          enabled: root.editMode && root.removable
+          enabled: root.editing && root.removable
           cursorShape: !enabled ? Qt.ArrowCursor : (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
 
           onPressed: function(mouse) {
@@ -251,7 +251,7 @@ Rectangle {
     }
 
     PanelActionButton {
-      visible: !root.editMode
+      visible: !root.editing
       Layout.alignment: Qt.AlignVCenter
       iconText: "󰏌"
       fontSize: Style.font.caption
@@ -265,7 +265,7 @@ Rectangle {
     }
 
     PanelActionButton {
-      visible: root.editMode
+      visible: root.editing
       enabled: root.removable
       Layout.alignment: Qt.AlignVCenter
       iconText: "✕"

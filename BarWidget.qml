@@ -34,8 +34,7 @@ BarWidget {
   property real demoChangePercent: NaN
 
   // Search / Add Ticker / Edit Mode state
-  property bool editMode: false
-  property bool addingSymbol: false
+  property string popupMode: Model.PopupMode.View
   property int dragFromIndex: -1
   property int dragTargetIndex: -1
   property real dragStartY: 0
@@ -70,16 +69,18 @@ BarWidget {
   }
 
   function close() {
-    cancelDrag()
-    if (addingSymbol) stopAdding()
-    editMode = false
+    exitEditMode()
     popupOpen = false
+  }
+
+  function enterEditMode() {
+    popupMode = Model.PopupMode.Edit
   }
 
   function exitEditMode() {
     cancelDrag()
-    if (addingSymbol) stopAdding()
-    editMode = false
+    if (popupMode === Model.PopupMode.Add) resetSearchState()
+    popupMode = Model.PopupMode.View
   }
 
   function cancelDrag() {
@@ -266,21 +267,25 @@ BarWidget {
     saveState()
   }
 
-  function startAdding() {
-    addingSymbol = true
-    searchResults = []
-    searchSelectedIndex = 0
-    tickerSearch.focusInput()
-  }
-
-  function stopAdding() {
-    addingSymbol = false
+  function resetSearchState() {
     searchResults = []
     searchSelectedIndex = 0
     pendingSearchQuery = ""
     activeSearchQuery = ""
     searchDebounce.stop()
     tickerSearch.clearInput()
+  }
+
+  function startAdding() {
+    popupMode = Model.PopupMode.Add
+    searchResults = []
+    searchSelectedIndex = 0
+    tickerSearch.focusInput()
+  }
+
+  function stopAdding() {
+    resetSearchState()
+    popupMode = Model.PopupMode.Edit
   }
 
   function refresh(resetRetries) {
@@ -402,7 +407,7 @@ BarWidget {
   Process {
     id: searchProc
     onRunningChanged: {
-      if (!running && root.pendingSearchQuery !== root.activeSearchQuery && root.addingSymbol && root.pendingSearchQuery.trim() !== "") {
+      if (!running && root.pendingSearchQuery !== root.activeSearchQuery && root.popupMode === Model.PopupMode.Add && root.pendingSearchQuery.trim() !== "") {
         Qt.callLater(root.startSearchProc)
       }
     }
@@ -419,7 +424,7 @@ BarWidget {
       id: searchStdout
       waitForEnd: true
       onStreamFinished: {
-        if (!root.addingSymbol || root.pendingSearchQuery !== root.activeSearchQuery) return
+        if (root.popupMode !== Model.PopupMode.Add || root.pendingSearchQuery !== root.activeSearchQuery) return
         root.searchResults = Model.parseSearchResults(searchStdout.text, root.symbols)
         root.searchSelectedIndex = 0
       }
@@ -486,11 +491,11 @@ BarWidget {
       id: mainColumn
       width: parent.width
       spacing: Style.space(12)
-      focus: root.popupOpen && !root.addingSymbol
+      focus: root.popupOpen && root.popupMode !== Model.PopupMode.Add
 
       Keys.onEscapePressed: {
-        if (root.addingSymbol) root.stopAdding()
-        else if (root.editMode) root.exitEditMode()
+        if (root.popupMode === Model.PopupMode.Add) root.stopAdding()
+        else if (root.popupMode === Model.PopupMode.Edit) root.exitEditMode()
         else root.close()
       }
 
@@ -634,7 +639,7 @@ BarWidget {
               width: watchlistCol.width
               rowQuote: root.quotes[modelData.symbol] || null
               isCurrent: modelData.symbol === root.activeSymbol
-              editMode: root.editMode
+              editing: Model.isEditingMode(root.popupMode)
               removable: root.symbols.length > 1
               dragFromIndex: root.dragFromIndex
               dragTargetIndex: root.dragTargetIndex
@@ -690,8 +695,7 @@ BarWidget {
       TickerSearch {
         id: tickerSearch
         width: parent.width
-        editMode: root.editMode
-        addingSymbol: root.addingSymbol
+        mode: root.popupMode
         searchResults: root.searchResults
         searchSelectedIndex: root.searchSelectedIndex
         translations: strings
@@ -700,7 +704,7 @@ BarWidget {
         faintColor: root.faintColor
         fontName: root.fontName
 
-        onEditRequested: root.editMode = true
+        onEditRequested: root.enterEditMode()
         onDoneRequested: root.exitEditMode()
         onAddingStarted: root.startAdding()
         onAddingStopped: root.stopAdding()

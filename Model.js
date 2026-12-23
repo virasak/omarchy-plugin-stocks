@@ -13,6 +13,12 @@ const DEFAULT_REFRESH_SECONDS = 60
 const CLOSED_REFRESH_SECONDS = 300
 const VALID_RANGES = ["1d", "5d", "1mo"]
 const VALID_BAR_MODES = ["full", "compact", "price"]
+const PopupMode = Object.freeze({
+  View: "view",
+  Edit: "edit",
+  Add: "add"
+})
+const VALID_POPUP_MODES = [PopupMode.View, PopupMode.Edit, PopupMode.Add]
 const SPARK_HOSTS = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
 
 const DEFAULT_WATCHLIST = [
@@ -79,6 +85,14 @@ function isValidRange(range) {
 
 function isValidBarMode(mode) {
   return VALID_BAR_MODES.indexOf(mode) !== -1
+}
+
+function isValidPopupMode(mode) {
+  return VALID_POPUP_MODES.indexOf(mode) !== -1
+}
+
+function isEditingMode(mode) {
+  return mode === PopupMode.Edit || mode === PopupMode.Add
 }
 
 function nextBarMode(mode) {
@@ -640,6 +654,8 @@ if (typeof module !== "undefined") {
     CLOSED_REFRESH_SECONDS: CLOSED_REFRESH_SECONDS,
     VALID_RANGES: VALID_RANGES,
     VALID_BAR_MODES: VALID_BAR_MODES,
+    PopupMode: PopupMode,
+    VALID_POPUP_MODES: VALID_POPUP_MODES,
     SPARK_HOSTS: SPARK_HOSTS,
     DEFAULT_SYMBOLS: DEFAULT_SYMBOLS,
     copyDefaultSymbols: copyDefaultSymbols,
@@ -650,6 +666,8 @@ if (typeof module !== "undefined") {
     nameFor: nameFor,
     isValidRange: isValidRange,
     isValidBarMode: isValidBarMode,
+    isValidPopupMode: isValidPopupMode,
+    isEditingMode: isEditingMode,
     nextBarMode: nextBarMode,
     clampRefreshSeconds: clampRefreshSeconds,
     normalizeSymbolList: normalizeSymbolList,

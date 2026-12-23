@@ -53,8 +53,8 @@ Supported scenarios:
 - `cold-start` — default watchlist fetch, metadata hydration, `bar.png`, and `popup.png`.
 - `bar-modes` — cycles `barMode` across `full`, `compact`, `price`, and back to `full`, capturing `bar-full.png`, `bar-compact.png`, `bar-price.png`, and `bar.png`.
 - `popup-ranges` — opens `PopupCard`, switches `range` across `1d`, `5d`, and `1mo`, capturing `popup-1d.png`, `popup-5d.png`, `popup-1mo.png`, and `bar.png`.
-- `edit-reorder` — opens `PopupCard`, enters `editMode`, calls `moveTicker(0, 1)`, asserts swap, and captures `popup-edit.png`, `popup.png`, and `bar.png`.
-- `ticker-search` — opens `PopupCard`, enters `editMode`, calls `startAdding()`, fills the search `TextField` with `AMZN`, calls `runSearch()`, asserts non-empty `searchResults`, and captures `popup.png` and `bar.png`.
+- `edit-reorder` — opens `PopupCard`, enters `popupMode: "edit"`, calls `moveTicker(0, 1)`, asserts swap, and captures `popup-edit.png`, `popup.png`, and `bar.png`.
+- `ticker-search` — opens `PopupCard`, calls `startAdding()` (`popupMode: "add"`), fills the search `TextField` with `AMZN`, calls `runSearch()`, asserts non-empty `searchResults`, and captures `popup.png` and `bar.png`.
 - `custom-preserve` — seeds custom `^IXIC` (`name: "Nasdaq"`, `shortLabel: "NDX"`) alongside bare `NVDA`, asserts custom labels stay intact while `NVDA` hydrates, and captures `bar.png` and `popup.png`.
 
 ## Evidence
@@ -62,7 +62,7 @@ Supported scenarios:
 Each `drive` run writes proof artifacts to `/tmp/stocks-verify-proof-<scenario>-<RUN_ID>` (or `--proof-dir`):
 
 - `bar.png`, `popup.png`, and scenario-specific captures (e.g. `bar-full.png`, `popup-5d.png`, `popup-edit.png`).
-- `state.json` — widget snapshot (`scenario`, `stateFilePath`, `quotesCount`, `symbols`, `activeSymbol`, `range`, `barMode`, `barText`, `tooltipString`, `popupOpen`, `editMode`, `addingSymbol`, `searchResultsCount`, `searchResultSymbols`, `fetchFailed`, `assertions`, `notes`).
+- `state.json` — widget snapshot (`scenario`, `stateFilePath`, `quotesCount`, `symbols`, `activeSymbol`, `range`, `barMode`, `barText`, `tooltipString`, `popupOpen`, `popupMode`, `searchResultsCount`, `searchResultSymbols`, `fetchFailed`, `assertions`, `notes`).
 - `stocks.json` — persisted isolated state copied from the scratch `HOME`.
 - `quickshell.log` — full Quickshell stdout/stderr from the run.
 

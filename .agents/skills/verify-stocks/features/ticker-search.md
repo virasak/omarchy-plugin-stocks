@@ -24,7 +24,7 @@ Preconditions:
 - `verify-stocks.sh doctor` passes with active Hyprland DPMS and reachable Yahoo Finance endpoints.
 - Default watchlist does not already contain `AMZN`.
 
-- **Open search and fetch results.** Run `.agents/skills/verify-stocks/scripts/verify-stocks.sh drive ticker-search`. `state.json` reports `addingSymbol: true`, `searchFieldFound: true`, `searchResultsPresent: true`, `searchResultsCount > 0`, and non-empty `searchResultSymbols`. Proof directory contains `popup.png` displaying the inline search field and matching dropdown rows, plus `bar.png`.
+- **Open search and fetch results.** Run `.agents/skills/verify-stocks/scripts/verify-stocks.sh drive ticker-search`. `state.json` reports `popupMode: "add"`, `inAddMode: true`, `searchFieldFound: true`, `searchResultsPresent: true`, `searchResultsCount > 0`, and non-empty `searchResultSymbols`. Proof directory contains `popup.png` displaying the inline search field and matching dropdown rows, plus `bar.png`.
 - **Inspect search payload errors if empty.** Check `quickshell.log` in the proof directory if `searchResultsCount` is `0` or the run times out.
 
 ## Gotchas

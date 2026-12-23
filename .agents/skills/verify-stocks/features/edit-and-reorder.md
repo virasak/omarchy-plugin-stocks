@@ -24,7 +24,7 @@ Preconditions:
 - Watchlist has at least 2 symbols (default watchlist has 8).
 
 - **Validate reorder logic.** Run `.agents/skills/verify-stocks/scripts/verify-stocks.sh validate`. `node test.js` verifies `moveSymbolInList` moving down, moving up, same index, out-of-range clamping, and negative index rejection.
-- **Enter edit mode and reorder rows.** Run `.agents/skills/verify-stocks/scripts/verify-stocks.sh drive edit-reorder`. `state.json` reports `editMode: true`, `popupCardFound: true`, and `reorderedFirstTwo: true`. Proof directory contains `popup-edit.png` (before move, showing drag handles and `✕` buttons), `popup.png` (after swap), and `bar.png`.
+- **Enter edit mode and reorder rows.** Run `.agents/skills/verify-stocks/scripts/verify-stocks.sh drive edit-reorder`. `state.json` reports `popupMode: "edit"`, `inEditMode: true`, `popupCardFound: true`, and `reorderedFirstTwo: true`. Proof directory contains `popup-edit.png` (before move, showing drag handles and `✕` buttons), `popup.png` (after swap), and `bar.png`.
 - **Confirm persisted order.** Inspect `stocks.json` in the `edit-reorder` proof directory. Its first two `symbols` entries match the swapped order recorded in `state.json`.
 
 ## Gotchas
