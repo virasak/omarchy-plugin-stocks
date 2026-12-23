@@ -407,6 +407,8 @@ assert.strictEqual(
   Model.sparkUrl([{ symbol: "NVDA" }], "1mo", "query1.finance.yahoo.com"),
   "https://query1.finance.yahoo.com/v7/finance/spark?symbols=NVDA&range=1mo&interval=1d"
 )
+assert.strictEqual(Model.SOURCE_URL, "https://finance.yahoo.com")
+assert.strictEqual(Model.chartUrl("AAPL"), Model.SOURCE_URL + "/chart/AAPL")
 assert.strictEqual(Model.chartUrl("nvda"), "https://finance.yahoo.com/chart/NVDA")
 assert.strictEqual(Model.chartUrl("^gspc"), "https://finance.yahoo.com/chart/%5EGSPC")
 assert.strictEqual(Model.chartUrl("BRK-B"), "https://finance.yahoo.com/chart/BRK-B")

@@ -41,6 +41,7 @@ const PopupEvent = Object.freeze({
   RemoveTicker: "REMOVE_TICKER"
 })
 const SPARK_HOSTS = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
+const SOURCE_URL = "https://finance.yahoo.com"
 
 const DEFAULT_WATCHLIST = [
   { symbol: "NVDA", pinned: true },
@@ -669,7 +670,7 @@ function sparkUrl(symbols, range, host) {
 function chartUrl(symbol) {
   const sym = cleanSymbol(symbol)
   if (!sym) return ""
-  return "https://finance.yahoo.com/chart/" + encodeURIComponent(sym)
+  return SOURCE_URL + "/chart/" + encodeURIComponent(sym)
 }
 
 function searchUrl(query) {
@@ -985,6 +986,7 @@ if (typeof module !== "undefined") {
     PopupEvent: PopupEvent,
     POPUP_MACHINE: POPUP_MACHINE,
     SPARK_HOSTS: SPARK_HOSTS,
+    SOURCE_URL: SOURCE_URL,
     DEFAULT_SYMBOLS: DEFAULT_SYMBOLS,
     copyDefaultSymbols: copyDefaultSymbols,
     neutralizeMarkup: neutralizeMarkup,
