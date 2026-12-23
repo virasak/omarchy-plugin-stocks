@@ -1,0 +1,42 @@
+name: Main Branch Gate
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+permissions:
+  contents: read
+
+jobs:
+  require-develop-source:
+    name: require-develop-source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify PR source branch is develop
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [[ "$HEAD_REPO" != "$BASE_REPO" || "$HEAD_REF" != "develop" ]]; then
+            echo "::error::PRs targeting main must come from '$BASE_REPO:develop' (got '$HEAD_REPO:$HEAD_REF')."
+            exit 1
+          fi
+          echo "Verified PR source is $BASE_REPO:develop."
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run unit and static safety tests
+        run: node test.js
